@@ -1,0 +1,657 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+static class EntryPoint
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        bool verify = args.Length == 2 && args[0] == "--verify";
+        try
+        {
+            using (PianoWindow window = new PianoWindow(verify ? args[1] : null))
+            {
+                Application.Run(window);
+                return window.ExitCode;
+            }
+        }
+        catch (Exception error)
+        {
+            if (verify)
+                File.WriteAllText(args[1], error.ToString());
+            else
+                MessageBox.Show(error.Message, "SimpleKey", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+}
+
+sealed class PianoWindow : Form
+{
+    static readonly Color Background = Color.FromArgb(20, 25, 34);
+    static readonly Color Ink = Color.FromArgb(239, 242, 249);
+    static readonly Color Muted = Color.FromArgb(166, 181, 202);
+    static readonly Color Mint = Color.FromArgb(112, 231, 186);
+    readonly Piano _piano;
+    readonly Keyboard _keys = new Keyboard();
+    readonly Label _device = new Label();
+    readonly Label _activity = new Label();
+    readonly Label _range = new Label();
+    readonly Button _syncButton;
+    bool _waitingForLowestKey;
+    readonly Timer _monitor = new Timer { Interval = 1500 };
+    readonly bool[,] _held = new bool[16, 128];
+    readonly bool[] _sustain = new bool[16];
+    readonly string _verifyPath;
+    IntPtr _midi;
+    string _port;
+    int _mouseNote = -1;
+    int _lastNote = -1;
+    int _lastVelocity;
+    int _verifyStep;
+    bool _verificationPassed = true;
+    public int ExitCode { get; private set; }
+
+    public PianoWindow(string verifyPath)
+    {
+        _verifyPath = verifyPath;
+        Text = "SimpleKey";
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(810, 370);
+        MinimumSize = SizeFromClientSize(new Size(620, 330));
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Background;
+        ForeColor = Ink;
+        Font = new Font("Yu Gothic UI", 10);
+        _piano = new Piano();
+
+        Controls.Add(new Label
+        {
+            Text = "SimpleKey", Location = new Point(23, 19), AutoSize = true,
+            Font = new Font("Segoe UI", 27, FontStyle.Bold), ForeColor = Ink
+        });
+        _device.SetBounds(28, 82, 550, 29);
+        _device.ForeColor = Muted;
+        _device.AutoEllipsis = true;
+        _device.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        Controls.Add(_device);
+
+        _range.SetBounds(581, 82, 201, 29);
+        _range.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _range.TextAlign = ContentAlignment.TopRight;
+        _range.ForeColor = Muted;
+        Controls.Add(_range);
+
+        _syncButton = MakeButton("音域を同期", 549, 24, 122);
+        _syncButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _syncButton.Enabled = false;
+        _syncButton.Click += (sender, args) => SetSyncWaiting(!_waitingForLowestKey);
+        Controls.Add(_syncButton);
+
+        Button reconnect = MakeButton("再接続", 680, 24, 102);
+        reconnect.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        reconnect.Click += (sender, args) => Connect(true);
+        Controls.Add(reconnect);
+
+        _keys.SetBounds(26, 123, 758, 172);
+        _keys.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        _keys.Play = PlayOnScreen;
+        Controls.Add(_keys);
+
+        _activity.SetBounds(28, 322, 460, 27);
+        _activity.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        _activity.ForeColor = Muted;
+        _activity.AutoEllipsis = true;
+        Controls.Add(_activity);
+
+        Label volumeLabel = new Label { Text = "音量", ForeColor = Muted };
+        volumeLabel.SetBounds(501, 321, 43, 26);
+        volumeLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        Controls.Add(volumeLabel);
+        TrackBar volume = new TrackBar { Minimum = 0, Maximum = 100, Value = 65, TickStyle = TickStyle.None, AutoSize = false };
+        volume.SetBounds(542, 321, 127, 26);
+        volume.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        volume.ValueChanged += (sender, args) => _piano.Volume(volume.Value);
+        Controls.Add(volume);
+
+        Button silence = MakeButton("消音", 680, 314, 102);
+        silence.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        silence.Click += (sender, args) => Clear();
+        Controls.Add(silence);
+
+        _monitor.Tick += (sender, args) =>
+        {
+            if (_piano.Error != null)
+                ShowStatus(_piano.Error, false);
+            else if (_midi == IntPtr.Zero || FindPort().Name != _port)
+                Connect(false);
+        };
+        Shown += (sender, args) =>
+        {
+            Connect(true);
+            if (_verifyPath != null)
+            {
+                Timer test = new Timer { Interval = 220 };
+                test.Tick += (source, tick) =>
+                {
+                    if (Verify())
+                        return;
+                    test.Dispose();
+                    Close();
+                };
+                test.Start();
+            }
+            else
+                _monitor.Start();
+        };
+        UpdateActivity();
+    }
+
+    Button MakeButton(string text, int x, int y, int width)
+    {
+        Button button = new Button
+        {
+            Text = text, FlatStyle = FlatStyle.Flat, ForeColor = Ink,
+            BackColor = Color.FromArgb(36, 45, 59), Cursor = Cursors.Hand
+        };
+        button.FlatAppearance.BorderColor = Color.FromArgb(66, 82, 105);
+        button.SetBounds(x, y, width, 35);
+        return button;
+    }
+
+    void ShowStatus(string text, bool connected)
+    {
+        _device.Text = text;
+        _device.ForeColor = connected ? Mint : Muted;
+        _syncButton.Enabled = connected;
+        if (!connected && _waitingForLowestKey)
+            SetSyncWaiting(false);
+    }
+
+    void SetSyncWaiting(bool waiting)
+    {
+        _waitingForLowestKey = waiting;
+        _syncButton.Text = waiting ? "同期を取消" : "音域を同期";
+        UpdateActivity();
+    }
+
+    struct Port
+    {
+        public string Name;
+        public uint Id;
+    }
+
+    static Port FindPort()
+    {
+        Port port = new Port();
+        int best = 0;
+        uint count = midiInGetNumDevs();
+        for (uint i = 0; i < count; i++)
+        {
+            MidiInCaps caps;
+            if (midiInGetDevCaps(new UIntPtr(i), out caps, (uint)Marshal.SizeOf(typeof(MidiInCaps))) != 0)
+                continue;
+            string name = caps.Name.Trim();
+            if (name.IndexOf("FLkey", StringComparison.OrdinalIgnoreCase) < 0 ||
+                name.IndexOf("DAW", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                name.StartsWith("MIDIIN2", StringComparison.OrdinalIgnoreCase))
+                continue;
+            int rank = name.Equals("FLkey MIDI", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
+            if (rank > best)
+            {
+                port = new Port { Name = name, Id = i };
+                best = rank;
+            }
+        }
+        return port;
+    }
+
+    void Connect(bool force)
+    {
+        Port port = FindPort();
+        if (!force && _midi != IntPtr.Zero && _port == port.Name)
+            return;
+        if (_midi != IntPtr.Zero)
+        {
+            Disconnect();
+            Clear();
+        }
+        if (_piano.Error != null)
+        {
+            ShowStatus(_piano.Error, false);
+            return;
+        }
+        if (port.Name == null)
+        {
+            ShowStatus("FLkeyをUSBで接続してください", false);
+            return;
+        }
+
+        IntPtr handle;
+        uint result = midiInOpen(out handle, port.Id, Handle, IntPtr.Zero, 0x10000);
+        if (result == 0)
+        {
+            result = midiInStart(handle);
+            if (result != 0)
+                midiInClose(handle);
+        }
+        if (result != 0)
+        {
+            StringBuilder text = new StringBuilder(256);
+            midiInGetErrorText(result, text, (uint)text.Capacity);
+            ShowStatus(result == 4 ? "MIDIポートを使用中です。他の音楽アプリを閉じて再接続してください。" :
+                "MIDI接続エラー (" + result + ") " + text, false);
+            return;
+        }
+        _midi = handle;
+        _port = port.Name;
+        ShowStatus("接続済み  ·  " + _port, true);
+    }
+
+    void Disconnect()
+    {
+        IntPtr handle = _midi;
+        _midi = IntPtr.Zero;
+        _port = null;
+        if (handle != IntPtr.Zero)
+        {
+            midiInStop(handle);
+            midiInReset(handle);
+            midiInClose(handle);
+        }
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (_midi != IntPtr.Zero && message.WParam == _midi)
+        {
+            // MM_MIM_DATA and MM_MIM_MOREDATA both carry a packed MIDI message.
+            if (message.Msg == 0x3C3 || message.Msg == 0x3CC)
+                Receive(unchecked((int)message.LParam.ToInt64()));
+            else if (message.Msg == 0x3C2)
+            {
+                _midi = IntPtr.Zero;
+                _port = null;
+                Clear();
+                ShowStatus("FLkeyを再接続しています…", false);
+            }
+        }
+        base.WndProc(ref message);
+    }
+
+    void Receive(int packed)
+    {
+        int kind = packed & 0xF0;
+        int channel = packed & 0x0F;
+        int key = (packed >> 8) & 0x7F;
+        int value = (packed >> 16) & 0x7F;
+        if (kind == 0x90 || kind == 0x80)
+        {
+            int velocity = kind == 0x90 ? value : 0;
+            _held[channel, key] = velocity > 0;
+            _piano.Note(channel, key, velocity);
+            if (velocity > 0)
+            {
+                if (_waitingForLowestKey)
+                {
+                    _keys.SetLowestKey(key);
+                    SetSyncWaiting(false);
+                }
+                else
+                    _keys.ShowNote(key);
+                _lastNote = key;
+                _lastVelocity = velocity;
+            }
+            UpdateKey(key);
+        }
+        else if (kind == 0xB0 && (key == 64 || key == 121))
+        {
+            _sustain[channel] = key == 64 && value >= 64;
+            _piano.Sustain(channel, _sustain[channel]);
+        }
+        else if (kind == 0xB0 && (key == 120 || key == 123))
+        {
+            _piano.Clear(channel, key == 120);
+            if (key == 120)
+                _sustain[channel] = false;
+            for (int note = 0; note < 128; note++)
+            {
+                _held[channel, note] = false;
+                UpdateKey(note);
+            }
+        }
+        else
+            return;
+        UpdateActivity();
+    }
+
+    void PlayOnScreen(int note)
+    {
+        if (_mouseNote == note)
+            return;
+        int old = _mouseNote;
+        _mouseNote = note;
+        if (old >= 0)
+        {
+            _piano.Note(16, old, 0);
+            UpdateKey(old);
+        }
+        if (note >= 0)
+        {
+            _piano.Note(16, note, 92);
+            UpdateKey(note);
+            _lastNote = note;
+            _lastVelocity = 92;
+        }
+        UpdateActivity();
+    }
+
+    void UpdateKey(int note)
+    {
+        bool on = note == _mouseNote;
+        for (int channel = 0; channel < 16 && !on; channel++)
+            on = _held[channel, note];
+        _keys.SetKey(note, on);
+    }
+
+    void UpdateActivity()
+    {
+        string text = _lastNote < 0 ? "FLkeyを弾くか、画面の鍵盤をクリック" :
+            Keyboard.NoteName(_lastNote) + "   ·   MIDI " + _lastNote + "   ·   強さ " + _lastVelocity;
+        if (Array.Exists(_sustain, down => down))
+            text += "   ·   サステイン";
+        _activity.Text = _waitingForLowestKey ? "FLkeyの一番左の白鍵を押してください" : text;
+        _range.Text = "表示音域  " + Keyboard.NoteName(_keys.Low) + " – " + Keyboard.NoteName(_keys.High);
+    }
+
+    void Clear()
+    {
+        _piano.Clear(-1, true);
+        Array.Clear(_held, 0, _held.Length);
+        Array.Clear(_sustain, 0, _sustain.Length);
+        _mouseNote = _lastNote = -1;
+        _keys.Clear();
+        UpdateActivity();
+    }
+
+    bool Verify()
+    {
+        switch (_verifyStep++)
+        {
+            case 0:
+                if (_midi == IntPtr.Zero)
+                    break;
+                SendTestMidi(0x90, 60, 105);
+                SendTestMidi(0x90, 64, 87);
+                SendTestMidi(0xB0, 64, 127);
+                _verificationPassed = _held[0, 60] && _held[0, 64] && _sustain[0];
+                return true;
+            case 1:
+                SendTestMidi(0x80, 60, 0);
+                SendTestMidi(0x90, 64, 0);
+                _verificationPassed &= !_held[0, 60] && !_held[0, 64] && _sustain[0] && _piano.Peak > 100;
+                return true;
+            case 2:
+                SendTestMidi(0xB0, 64, 0);
+                _verificationPassed &= !_sustain[0];
+                SendTestMidi(0x93, 85, 85);
+                _verificationPassed &= _held[3, 85] && _lastNote == 85 &&
+                    _keys.Low == 60 && _keys.High == 96 && _range.Text.Contains("C4");
+                SendTestMidi(0x83, 85, 0);
+                SendTestMidi(0x93, 36, 85);
+                _verificationPassed &= !_held[3, 85] && _held[3, 36] && _lastNote == 36 &&
+                    _keys.Low == 36 && _keys.High == 72;
+                SendTestMidi(0x93, 36, 0);
+                SetSyncWaiting(true);
+                SendTestMidi(0x93, 60, 91);
+                _verificationPassed &= !_waitingForLowestKey && _keys.Low == 60 && _keys.High == 96;
+                SendTestMidi(0x93, 60, 0);
+                SetSyncWaiting(true);
+                SendTestMidi(0x93, 48, 77);
+                _verificationPassed &= !_waitingForLowestKey && _keys.Low == 48 && _keys.High == 84;
+                SendTestMidi(0x93, 48, 0);
+                SendTestMidi(0x93, 127, 75);
+                _verificationPassed &= _keys.High == 127 && _lastNote == 127;
+                SendTestMidi(0x93, 127, 0);
+                SendTestMidi(0x93, 0, 75);
+                _verificationPassed &= _keys.Low == 0 && _lastNote == 0;
+                SendTestMidi(0x93, 0, 0);
+                return true;
+            case 3:
+                SetSyncWaiting(true);
+                SendTestMidi(0x93, 49, 89);
+                SendTestMidi(0x93, 49, 0);
+                int screenNote = _keys.GetNoteAt(new Point(2, 2));
+                _verificationPassed &= _keys.Low == 49 && screenNote == 49;
+                PlayOnScreen(screenNote);
+                _verificationPassed &= _lastNote == 49 && _mouseNote == 49;
+                PlayOnScreen(-1);
+                break;
+        }
+        bool passed = _midi != IntPtr.Zero && _verificationPassed && _piano.Error == null && _piano.Peak > 100;
+        ExitCode = passed ? 0 : 2;
+        File.WriteAllText(_verifyPath, _device.Text + Environment.NewLine +
+            "Synthetic MIDI, octave following, exact sync, range edges, and mouse mapping: " + (_verificationPassed && _midi != IntPtr.Zero) +
+            Environment.NewLine + "PCM peak: " + _piano.Peak + Environment.NewLine +
+            "Audio error: " + (_piano.Error ?? "none") + Environment.NewLine + "Passed: " + passed);
+        return false;
+    }
+
+    void SendTestMidi(int status, int data1, int data2)
+    {
+        SendMessage(Handle, 0x3C3, _midi, new IntPtr(status | (data1 << 8) | (data2 << 16)));
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _monitor.Dispose();
+        Disconnect();
+        _piano.Dispose();
+        base.OnFormClosed(e);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MidiInCaps
+    {
+        public ushort Manufacturer, Product;
+        public uint Version;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string Name;
+        public uint Support;
+    }
+
+    [DllImport("winmm.dll")] static extern uint midiInGetNumDevs();
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern uint midiInGetDevCaps(UIntPtr device, out MidiInCaps caps, uint size);
+    [DllImport("winmm.dll")] static extern uint midiInOpen(out IntPtr handle, uint device, IntPtr callback, IntPtr instance, uint flags);
+    [DllImport("winmm.dll")] static extern uint midiInStart(IntPtr handle);
+    [DllImport("winmm.dll")] static extern uint midiInStop(IntPtr handle);
+    [DllImport("winmm.dll")] static extern uint midiInReset(IntPtr handle);
+    [DllImport("winmm.dll")] static extern uint midiInClose(IntPtr handle);
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern uint midiInGetErrorText(uint result, StringBuilder text, uint count);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+}
+
+sealed class Keyboard : Control
+{
+    const int NotesPerOctave = 12;
+    const int KeySpan = 36;
+    const int LastMidiNote = 127;
+    public int Low { get; private set; }
+    public int High { get { return Math.Min(LastMidiNote, Low + KeySpan); } }
+    static readonly string[] Notes = { "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B" };
+    readonly bool[] _on = new bool[128];
+    readonly RectangleF[] _bounds = new RectangleF[128];
+    public Action<int> Play;
+
+    public Keyboard()
+    {
+        DoubleBuffered = true;
+        Cursor = Cursors.Hand;
+        Low = 48;
+        UpdateAccessibleName();
+        BackColor = Color.FromArgb(20, 25, 34);
+        ResizeRedraw = true;
+    }
+
+    public static string NoteName(int note)
+    {
+        return Notes[note % 12] + (note / 12 - 1);
+    }
+
+    static bool Black(int note)
+    {
+        int pitch = note % 12;
+        return pitch == 1 || pitch == 3 || pitch == 6 || pitch == 8 || pitch == 10;
+    }
+
+    public void SetLowestKey(int note)
+    {
+        int low = Math.Max(0, Math.Min(LastMidiNote, note));
+        if (low == Low)
+            return;
+        Low = low;
+        UpdateAccessibleName();
+        Invalidate();
+    }
+
+    void UpdateAccessibleName()
+    {
+        AccessibleName = "ピアノ鍵盤 " + NoteName(Low) + "–" + NoteName(High);
+    }
+
+    public void ShowNote(int note)
+    {
+        if (note < Low)
+        {
+            int octaves = (Low - note + NotesPerOctave - 1) / NotesPerOctave;
+            SetLowestKey(Low - octaves * NotesPerOctave);
+        }
+        else if (note > High)
+        {
+            int octaves = (note - High + NotesPerOctave - 1) / NotesPerOctave;
+            SetLowestKey(Low + octaves * NotesPerOctave);
+        }
+    }
+
+    public void SetKey(int note, bool on)
+    {
+        if (_on[note] == on)
+            return;
+        _on[note] = on;
+        if (note >= Low && note <= High)
+            Invalidate();
+    }
+
+    public void Clear()
+    {
+        Array.Clear(_on, 0, _on.Length);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics graphics = e.Graphics;
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        UpdateKeyBounds();
+        for (int note = Low; note <= High; note++)
+        {
+            if (Black(note))
+                continue;
+            PaintKey(graphics, note, Color.FromArgb(233, 239, 247));
+            RectangleF key = _bounds[note];
+            if (note % NotesPerOctave == 0 || note == Low || note == High)
+                TextRenderer.DrawText(graphics, NoteName(note), Font,
+                    Rectangle.Round(new RectangleF(key.X, key.Bottom - 30, key.Width, 25)),
+                    Color.FromArgb(38, 62, 79), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+        for (int note = Low; note <= High; note++)
+            if (Black(note))
+                PaintKey(graphics, note, Color.FromArgb(38, 47, 63));
+    }
+
+    void UpdateKeyBounds()
+    {
+        const float BlackHalfWidth = .31f;
+        int whites = 0;
+        for (int note = Low; note <= High; note++)
+            if (!Black(note))
+                whites++;
+
+        float left = Black(Low) ? BlackHalfWidth : 0;
+        float right = Black(High) ? BlackHalfWidth : 0;
+        float width = ClientSize.Width / (whites + left + right);
+        float height = Math.Max(0, ClientSize.Height - 1);
+        int whiteIndex = 0;
+        for (int note = Low; note <= High; note++)
+        {
+            float x = (whiteIndex + left) * width;
+            if (Black(note))
+                _bounds[note] = new RectangleF(x - BlackHalfWidth * width, 0, 2 * BlackHalfWidth * width, height * .61f);
+            else
+            {
+                _bounds[note] = new RectangleF(x, 0, Math.Max(0, width - 1), height);
+                whiteIndex++;
+            }
+        }
+    }
+
+    void PaintKey(Graphics graphics, int note, Color normal)
+    {
+        RectangleF key = _bounds[note];
+        using (SolidBrush brush = new SolidBrush(_on[note] ? Color.FromArgb(89, 211, 164) : normal))
+            graphics.FillRectangle(brush, key);
+        if (Black(note))
+            using (Pen edge = new Pen(BackColor))
+                graphics.DrawRectangle(edge, key.X, key.Y, key.Width, key.Height);
+    }
+
+    public int GetNoteAt(Point point)
+    {
+        UpdateKeyBounds();
+        for (int note = Low; note <= High; note++)
+            if (Black(note) && _bounds[note].Contains(point))
+                return note;
+        for (int note = Low; note <= High; note++)
+            if (!Black(note) && _bounds[note].Contains(point))
+                return note;
+        return -1;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+        Capture = true;
+        Play(GetNoteAt(e.Location));
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (Capture)
+            Play(GetNoteAt(e.Location));
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Left)
+            Capture = false;
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture)
+            Play(-1);
+    }
+}

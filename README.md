@@ -1,0 +1,33 @@
+# SimpleKey
+
+Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッドホンでピアノを演奏する小さなアプリです。FLkey 37で動作を確認しています。
+
+## 使い方
+
+1. FLkey 37をUSBで接続し、`SimpleKey.exe` を起動します。
+2. 「接続済み」と表示されたら、FLkeyの鍵盤を弾きます。画面の鍵盤もマウスで弾けます。
+3. 音量は右下のスライダーで調整できます。鳴っている音を止めるには「消音」を押します。
+
+和音、打鍵の強さ、サステインペダルに対応しています。ポートが使用中の場合は、FL Studioなどポートを使っているアプリを閉じてから「再接続」を押してください。
+
+### オクターブの表示
+
+FLkey本体でオクターブを変更すると、次に鍵盤を弾いたときに変更後の音程が届きます。現在の表示範囲を外れる音を弾くと、画面の鍵盤も移動します。本体と画面の音域を正確にそろえるには、画面の「音域を同期」を押して、FLkeyの一番左の白鍵を弾いてください。
+
+## ビルド
+
+64ビット版Windowsと、Windowsにインストールされている .NET Framework 4.x のC#コンパイラーを使用します。追加のNuGetパッケージは不要です。リポジトリのルートでPowerShellから実行してください。
+
+```powershell
+New-Item -ItemType Directory -Path build -Force | Out-Null
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\SimpleKey.exe src\Piano.cs src\Window.cs
+if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
+& .\build\SimpleKey.exe
+```
+
+## 音源と商標
+
+ピアノ音はWindowsにある `%WINDIR%\System32\drivers\gm.dls` を実行時に読み込んで再生します。音源ファイルはこのリポジトリに含まれていません。
+
+SimpleKeyは非公式のアプリで、NovationおよびFocusriteとは提携していません。NovationとFLkeyはそれぞれの権利者に帰属する商標です。
