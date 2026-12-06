@@ -9,6 +9,8 @@ using System.Windows.Forms;
 
 static class EntryPoint
 {
+    public const string AppName = "KitajimaStudio";
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -28,7 +30,7 @@ static class EntryPoint
             if (verify)
                 File.WriteAllText(args[1], error.ToString());
             else
-                MessageBox.Show(error.Message, "SimpleKey", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(error.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -63,7 +65,7 @@ sealed class PianoWindow : Form
     public PianoWindow(string verifyPath)
     {
         _verifyPath = verifyPath;
-        Text = "SimpleKey";
+        Text = EntryPoint.AppName;
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(810, 370);
         MinimumSize = SizeFromClientSize(new Size(620, 330));
@@ -75,8 +77,8 @@ sealed class PianoWindow : Form
 
         Controls.Add(new Label
         {
-            Text = "SimpleKey", Location = new Point(23, 19), AutoSize = true,
-            Font = new Font("Segoe UI", 27, FontStyle.Bold), ForeColor = Ink
+            Text = EntryPoint.AppName, Location = new Point(23, 19), AutoSize = true,
+            Font = new Font("Segoe UI", 22, FontStyle.Bold), ForeColor = Ink
         });
         _device.SetBounds(28, 82, 550, 29);
         _device.ForeColor = Muted;

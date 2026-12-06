@@ -1,10 +1,10 @@
-# SimpleKey
+# KitajimaStudio
 
 Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッドホンでピアノを演奏する小さなアプリです。FLkey 37で動作を確認しています。
 
 ## 使い方
 
-1. FLkey 37をUSBで接続し、`SimpleKey.exe` を起動します。
+1. FLkey 37をUSBで接続し、`KitajimaStudio.exe` を起動します。
 2. 「接続済み」と表示されたら、FLkeyの鍵盤を弾きます。画面の鍵盤もマウスで弾けます。
 3. 音量は右下のスライダーで調整できます。鳴っている音を止めるには「消音」を押します。
 
@@ -29,13 +29,13 @@ FLkey本体でオクターブを変更すると、次に鍵盤を弾いたとき
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\SimpleKey.exe src\Piano.cs src\Window.cs src\PadGame.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\PadGame.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
-& .\build\SimpleKey.exe
+& .\build\KitajimaStudio.exe
 ```
 
 ## 音源と商標
 
 ピアノ音はWindowsにある `%WINDIR%\System32\drivers\gm.dls` を実行時に読み込んで再生します。音源ファイルはこのリポジトリに含まれていません。
 
-SimpleKeyは非公式のアプリで、NovationおよびFocusriteとは提携していません。NovationとFLkeyはそれぞれの権利者に帰属する商標です。
+KitajimaStudio は非公式のアプリで、NovationおよびFocusriteとは提携していません。NovationとFLkeyはそれぞれの権利者に帰属する商標です。
