@@ -90,6 +90,15 @@ sealed class PianoWindow : Form
         _range.ForeColor = Muted;
         Controls.Add(_range);
 
+        Button game = MakeButton("ゲーム", 443, 24, 97);
+        game.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        game.Click += (sender, args) =>
+        {
+            using (PadGame dialog = new PadGame(() => _port ?? FindPort().Name))
+                dialog.ShowDialog(this);
+        };
+        Controls.Add(game);
+
         _syncButton = MakeButton("音域を同期", 549, 24, 122);
         _syncButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _syncButton.Enabled = false;
@@ -193,14 +202,11 @@ sealed class PianoWindow : Form
     {
         Port port = new Port();
         int best = 0;
-        uint count = midiInGetNumDevs();
+        uint count = MidiInput.Count;
         for (uint i = 0; i < count; i++)
         {
-            MidiInCaps caps;
-            if (midiInGetDevCaps(new UIntPtr(i), out caps, (uint)Marshal.SizeOf(typeof(MidiInCaps))) != 0)
-                continue;
-            string name = caps.Name.Trim();
-            if (name.IndexOf("FLkey", StringComparison.OrdinalIgnoreCase) < 0 ||
+            string name = MidiInput.GetName(i);
+            if (name == null || name.IndexOf("FLkey", StringComparison.OrdinalIgnoreCase) < 0 ||
                 name.IndexOf("DAW", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 name.StartsWith("MIDIIN2", StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -236,17 +242,11 @@ sealed class PianoWindow : Form
         }
 
         IntPtr handle;
-        uint result = midiInOpen(out handle, port.Id, Handle, IntPtr.Zero, 0x10000);
-        if (result == 0)
-        {
-            result = midiInStart(handle);
-            if (result != 0)
-                midiInClose(handle);
-        }
+        uint result = MidiInput.Open(port.Id, Handle, out handle);
         if (result != 0)
         {
             StringBuilder text = new StringBuilder(256);
-            midiInGetErrorText(result, text, (uint)text.Capacity);
+            MidiInput.GetErrorText(result, text, (uint)text.Capacity);
             ShowStatus(result == 4 ? "MIDIポートを使用中です。他の音楽アプリを閉じて再接続してください。" :
                 "MIDI接続エラー (" + result + ") " + text, false);
             return;
@@ -261,12 +261,7 @@ sealed class PianoWindow : Form
         IntPtr handle = _midi;
         _midi = IntPtr.Zero;
         _port = null;
-        if (handle != IntPtr.Zero)
-        {
-            midiInStop(handle);
-            midiInReset(handle);
-            midiInClose(handle);
-        }
+        MidiInput.Close(handle);
     }
 
     protected override void WndProc(ref Message message)
@@ -274,9 +269,9 @@ sealed class PianoWindow : Form
         if (_midi != IntPtr.Zero && message.WParam == _midi)
         {
             // MM_MIM_DATA and MM_MIM_MOREDATA both carry a packed MIDI message.
-            if (message.Msg == 0x3C3 || message.Msg == 0x3CC)
+            if (message.Msg == MidiInput.Data || message.Msg == MidiInput.MoreData)
                 Receive(unchecked((int)message.LParam.ToInt64()));
-            else if (message.Msg == 0x3C2)
+            else if (message.Msg == MidiInput.Closed)
             {
                 _midi = IntPtr.Zero;
                 _port = null;
@@ -447,7 +442,7 @@ sealed class PianoWindow : Form
 
     void SendTestMidi(int status, int data1, int data2)
     {
-        SendMessage(Handle, 0x3C3, _midi, new IntPtr(status | (data1 << 8) | (data2 << 16)));
+        SendMessage(Handle, MidiInput.Data, _midi, new IntPtr(status | (data1 << 8) | (data2 << 16)));
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -456,6 +451,48 @@ sealed class PianoWindow : Form
         Disconnect();
         _piano.Dispose();
         base.OnFormClosed(e);
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+}
+
+static class MidiInput
+{
+    public const int Closed = 0x3C2;
+    public const int Data = 0x3C3;
+    public const int MoreData = 0x3CC;
+
+    public static uint Count { get { return midiInGetNumDevs(); } }
+
+    public static string GetName(uint index)
+    {
+        MidiInCaps caps;
+        return midiInGetDevCaps(new UIntPtr(index), out caps, (uint)Marshal.SizeOf(typeof(MidiInCaps))) == 0
+            ? caps.Name.Trim()
+            : null;
+    }
+
+    public static uint Open(uint device, IntPtr window, out IntPtr handle)
+    {
+        IntPtr opened;
+        uint result = midiInOpen(out opened, device, window, IntPtr.Zero, 0x10000);
+        if (result == 0)
+        {
+            result = midiInStart(opened);
+            if (result != 0)
+                midiInClose(opened);
+        }
+        handle = result == 0 ? opened : IntPtr.Zero;
+        return result;
+    }
+
+    public static void Close(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+            return;
+        midiInStop(handle);
+        midiInReset(handle);
+        midiInClose(handle);
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -475,8 +512,7 @@ sealed class PianoWindow : Form
     [DllImport("winmm.dll")] static extern uint midiInStop(IntPtr handle);
     [DllImport("winmm.dll")] static extern uint midiInReset(IntPtr handle);
     [DllImport("winmm.dll")] static extern uint midiInClose(IntPtr handle);
-    [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern uint midiInGetErrorText(uint result, StringBuilder text, uint count);
-    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode, EntryPoint = "midiInGetErrorTextW", ExactSpelling = true)] public static extern uint GetErrorText(uint result, StringBuilder text, uint count);
 }
 
 sealed class Keyboard : Control

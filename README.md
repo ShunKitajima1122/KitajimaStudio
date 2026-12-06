@@ -14,6 +14,14 @@ Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッ�
 
 FLkey本体でオクターブを変更すると、次に鍵盤を弾いたときに変更後の音程が届きます。現在の表示範囲を外れる音を弾くと、画面の鍵盤も移動します。本体と画面の音域を正確にそろえるには、画面の「音域を同期」を押して、FLkeyの一番左の白鍵を弾いてください。
 
+## パッド記憶ゲーム
+
+1. FLkey 37 を USB で接続して、「ゲーム」→「開始」を押します。
+2. 16 個のパッドのうち青く光ったパッドの順番を覚えます。「同じ順に押してください」と表示されたら、本体のパッドを順に押します。
+3. 正解すると緑、不正解だと赤に光ります。ラウンドをクリアするたびに順番が 1 つ増えます。終了後は「再挑戦」で最初から遊べます。
+
+ゲームでは FLkey の DAW 用 MIDI 入出力を使います。ポートが使用中と表示されたら、FL Studio などを閉じて再挑戦してください。
+
 ## ビルド
 
 64ビット版Windowsと、Windowsにインストールされている .NET Framework 4.x のC#コンパイラーを使用します。追加のNuGetパッケージは不要です。リポジトリのルートでPowerShellから実行してください。
@@ -21,7 +29,7 @@ FLkey本体でオクターブを変更すると、次に鍵盤を弾いたとき
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\SimpleKey.exe src\Piano.cs src\Window.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\SimpleKey.exe src\Piano.cs src\Window.cs src\PadGame.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\SimpleKey.exe
 ```
