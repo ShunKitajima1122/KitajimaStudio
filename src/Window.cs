@@ -127,7 +127,7 @@ sealed class PianoWindow : Form
         volumeLabel.SetBounds(501, 321, 43, 26);
         volumeLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         Controls.Add(volumeLabel);
-        TrackBar volume = new TrackBar { Minimum = 0, Maximum = 100, Value = 65, TickStyle = TickStyle.None, AutoSize = false };
+        TrackBar volume = new TrackBar { Minimum = 0, Maximum = 200, Value = 65, TickStyle = TickStyle.None, AutoSize = false };
         volume.SetBounds(542, 321, 127, 26);
         volume.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         volume.ValueChanged += (sender, args) => _piano.Volume(volume.Value);
