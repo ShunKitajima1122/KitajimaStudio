@@ -94,7 +94,7 @@ sealed class PianoWindow : Form
         game.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         game.Click += (sender, args) =>
         {
-            using (PadGame dialog = new PadGame(() => _port ?? FindPort().Name))
+            using (PadGame dialog = new PadGame(() => _port ?? FindPort().Name, _piano))
                 dialog.ShowDialog(this);
         };
         Controls.Add(game);

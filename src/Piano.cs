@@ -123,7 +123,8 @@ sealed class Piano : IDisposable
     readonly PianoSample[] _keys = PianoSample.Load();
     readonly object _gate = new object();
     readonly List<Voice> _voices = new List<Voice>(64);
-    readonly bool[] _pedal = new bool[17];
+    public const int PadGameChannel = 17; // MIDI uses 0–15 and the on-screen keys use 16.
+    readonly bool[] _pedal = new bool[PadGameChannel + 1];
     readonly ManualResetEvent _ready = new ManualResetEvent(false);
     readonly IntPtr[] _headers = new IntPtr[BufferCount];
     readonly IntPtr[] _data = new IntPtr[BufferCount];
@@ -144,7 +145,7 @@ sealed class Piano : IDisposable
         public int Channel, Note;
         public bool Held = true;
         public double Position, Step, Level;
-        public int Age;
+        public int Age, HeldFrames;
         public double Release = 1;
     }
 
@@ -191,7 +192,7 @@ sealed class Piano : IDisposable
             _volume = percent / 100.0;
     }
 
-    public void Note(int channel, int note, int velocity)
+    public void Note(int channel, int note, int velocity, int holdMilliseconds = 0)
     {
         lock (_gate)
         {
@@ -206,6 +207,7 @@ sealed class Piano : IDisposable
             _voices.Add(new Voice
             {
                 Sample = sample, Channel = channel, Note = note,
+                HeldFrames = holdMilliseconds == 0 ? int.MaxValue : Rate * holdMilliseconds / 1000,
                 Step = sample.Rate / (double)Rate * Math.Pow(2, (note - sample.Root + sample.Fine / 100.0) / 12),
                 Level = .62 * Math.Pow(velocity / 127.0, 1.4)
             });
@@ -248,7 +250,9 @@ sealed class Piano : IDisposable
             {
                 Voice voice = _voices[v];
                 PianoSample sample = voice.Sample;
-                bool releasing = !voice.Held && !_pedal[voice.Channel];
+                int releaseFrame = Frames;
+                if (!_pedal[voice.Channel])
+                    releaseFrame = voice.Held ? Math.Max(0, voice.HeldFrames - voice.Age) : 0;
                 double naturalDecay = Math.Exp(-(0.4 + voice.Note * voice.Note * .00018) / Rate);
                 for (int frame = 0; frame < Frames; frame++)
                 {
@@ -267,7 +271,7 @@ sealed class Piano : IDisposable
                     if (sample.LoopEnd > 0 && voice.Position >= sample.LoopEnd)
                         voice.Position = sample.LoopStart +
                             (voice.Position - sample.LoopEnd) % (sample.LoopEnd - sample.LoopStart);
-                    if (releasing)
+                    if (frame >= releaseFrame)
                         voice.Release *= ReleaseStep;
                     voice.Level *= naturalDecay;
                 }

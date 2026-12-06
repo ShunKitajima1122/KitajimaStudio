@@ -10,6 +10,10 @@ sealed class PadGame : Form
     static readonly Color Cue = Color.FromArgb(0, 88, 255);
     static readonly Color Correct = Color.FromArgb(0, 210, 40);
     static readonly Color Wrong = Color.FromArgb(255, 0, 0);
+    const int FirstPadNote = 60;
+    const int PadNoteVelocity = 94;
+    const int PadNoteHold = 125;
+    readonly Piano _piano;
     readonly Func<string> _findKeyboard;
     readonly FlkeyPads _pads = new FlkeyPads();
     readonly Random _random = new Random();
@@ -25,9 +29,10 @@ sealed class PadGame : Form
     int _cleared;
     int _lit = -1;
 
-    public PadGame(Func<string> findKeyboard)
+    public PadGame(Func<string> findKeyboard, Piano piano)
     {
         _findKeyboard = findKeyboard;
+        _piano = piano;
         Text = "パッド記憶ゲーム";
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(440, 234);
@@ -129,7 +134,7 @@ sealed class PadGame : Form
             {
                 case Phase.BeforeRound:
                 case Phase.BetweenPads:
-                    SetLight(_sequence[_shown++], Cue);
+                    PlayPad(_sequence[_shown++], Cue);
                     After(Phase.ShowingPad, Math.Max(250, 500 - (_sequence.Count - 1) * 18));
                     break;
                 case Phase.ShowingPad:
@@ -166,12 +171,15 @@ sealed class PadGame : Form
             if (pad != _sequence[_answered])
             {
                 SetLight(pad, Wrong);
+                _piano.Clear(Piano.PadGameChannel, false);
+                _piano.Note(Piano.PadGameChannel, 43, 94, 220);
+                _piano.Note(Piano.PadGameChannel, 44, 86, 220);
                 _status.Text = "順番が違います。";
                 After(Phase.Missed, 550);
                 return;
             }
 
-            SetLight(pad, Correct);
+            PlayPad(pad, Correct);
             _answered++;
             if (_answered == _sequence.Count)
             {
@@ -197,6 +205,12 @@ sealed class PadGame : Form
         _status.Text = "同じ順に押してください。  " + _answered + " / " + _sequence.Count;
     }
 
+    void PlayPad(int pad, Color color)
+    {
+        SetLight(pad, color);
+        _piano.Note(Piano.PadGameChannel, FirstPadNote + pad, PadNoteVelocity, PadNoteHold);
+    }
+
     void SetLight(int pad, Color color)
     {
         if (_lit >= 0)
@@ -211,6 +225,7 @@ sealed class PadGame : Form
         _timer.Stop();
         _monitor.Stop();
         _phase = Phase.Idle;
+        _piano.Clear(Piano.PadGameChannel, true);
         _pads.Dispose();
         _lit = -1;
         _status.Text = message;
@@ -243,6 +258,7 @@ sealed class PadGame : Form
         {
             _timer.Dispose();
             _monitor.Dispose();
+            _piano.Clear(Piano.PadGameChannel, true);
             _pads.Dispose();
         }
         base.Dispose(disposing);
