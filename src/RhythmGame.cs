@@ -18,7 +18,7 @@ sealed class RhythmGame : PadGameWindow
     const int CalibrationSamples = 7;
     const int CalibrationIntervalMs = 500;
     const int CalibrationFlashMs = 125;
-    const int CalibrationColumnMs = 50;
+    const int CalibrationColumnMs = 25;
     const int CalibrationTravelMs = (Columns - 1) * CalibrationColumnMs;
     const int CalibrationLimitMs = 45000;
     const int MaxDelayMs = 400;
@@ -80,9 +80,10 @@ sealed class RhythmGame : PadGameWindow
         UpdateScore();
     }
 
-    double ColumnMs { get { return _song.BeatMs / 2; } }
+    double HalfBeatMs { get { return _song.BeatMs / 2; } }
+    double TravelColumnMs { get { return HalfBeatMs / 2; } }
     double IntroMs { get { return CountInBeats * _song.BeatMs; } }
-    double TravelMs { get { return (Columns - 1) * ColumnMs; } }
+    double TravelMs { get { return (Columns - 1) * TravelColumnMs; } }
 
     protected override void SetPlaying(bool playing)
     {
@@ -113,7 +114,7 @@ sealed class RhythmGame : PadGameWindow
         double now = _clock.Elapsed.TotalMilliseconds;
         PlayDueMusic(now);
         JudgeExpired(now);
-        if (_nextJudgment == _song.Notes.Length && now >= IntroMs + _song.DurationMs + ColumnMs)
+        if (_nextJudgment == _song.Notes.Length && now >= IntroMs + _song.DurationMs + HalfBeatMs)
         {
             DrawGuides(Guide);
             StopGame("曲が終わりました。" + Environment.NewLine +
@@ -273,7 +274,7 @@ sealed class RhythmGame : PadGameWindow
             int endPad = TargetPad(note);
             if (elapsed < 0)
             {
-                int columnsLeft = Math.Min(Columns - 1, (int)Math.Ceiling(-elapsed / ColumnMs));
+                int columnsLeft = Math.Min(Columns - 1, (int)Math.Ceiling(-elapsed / TravelColumnMs));
                 _lights[endPad - columnsLeft] = Traveling;
             }
             else
@@ -427,7 +428,7 @@ sealed class RhythmGame : PadGameWindow
         while (_nextMelodyNote < _song.Notes.Length && audioTime >= ArrivalTime(_nextMelodyNote))
         {
             double arrival = ArrivalTime(_nextMelodyNote);
-            double duration = ColumnMs;
+            double duration = HalfBeatMs;
             if (_nextMelodyNote + 1 < _song.Notes.Length)
                 duration = Math.Min(duration, ArrivalTime(_nextMelodyNote + 1) - arrival);
             if (audioTime < arrival + duration)
@@ -450,7 +451,7 @@ sealed class RhythmGame : PadGameWindow
                 break;
 
             double duration = note.Duration * _song.TickMs;
-            if (audioTime < arrival + Math.Min(ColumnMs, duration))
+            if (audioTime < arrival + Math.Min(HalfBeatMs, duration))
             {
                 int remaining = Math.Max(1, (int)Math.Round(arrival + duration - audioTime));
                 Audio.Note(Piano.PadGameChannel, note.Pitch, note.Velocity, remaining);
