@@ -116,11 +116,9 @@ sealed class PianoSample
 
 sealed class Piano : IDisposable
 {
-    public enum Drum { Kick, Snare, HiHat }
-
     const int Rate = 44100;
-    const int FirstDrumNote = 128;
-    static readonly PianoSample[] DrumSamples = CreateDrumSamples();
+    const int CountInKickNote = 128;
+    static readonly PianoSample CountInKick = CreateCountInKick();
     const int Frames = 441; // 10 ms per buffer at 44.1 kHz.
     const int BufferCount = 7;
     const int Done = 1;
@@ -201,9 +199,9 @@ sealed class Piano : IDisposable
         PlaySample(channel, note, velocity, holdMilliseconds, velocity == 0 ? null : _keys[note]);
     }
 
-    public void PlayCountInDrum(Drum drum, int velocity)
+    public void PlayCountInKick(int velocity)
     {
-        PlaySample(PadGameChannel, FirstDrumNote + (int)drum, velocity, 0, DrumSamples[(int)drum]);
+        PlaySample(PadGameChannel, CountInKickNote, velocity, 0, CountInKick);
     }
 
     void PlaySample(int channel, int note, int velocity, int holdMilliseconds, PianoSample sample)
@@ -227,42 +225,18 @@ sealed class Piano : IDisposable
         }
     }
 
-    static PianoSample[] CreateDrumSamples()
+    static PianoSample CreateCountInKick()
     {
-        var noise = new Random(73);
-        double previous = 0;
-        var samples = new PianoSample[3];
-        samples[(int)Drum.Kick] = MakeDrumSample(Drum.Kick, .20, time =>
-        {
-            double phase = 2 * Math.PI * (45 * time + 2.4 * (1 - Math.Exp(-40 * time)));
-            return .9 * Math.Sin(phase) * Math.Exp(-22 * time);
-        });
-        samples[(int)Drum.Snare] = MakeDrumSample(Drum.Snare, .16, time =>
-        {
-            double body = Math.Sin(2 * Math.PI * 185 * time) * Math.Exp(-38 * time);
-            double rattle = (noise.NextDouble() * 2 - 1) * Math.Exp(-22 * time);
-            return .25 * body + .65 * rattle;
-        });
-        samples[(int)Drum.HiHat] = MakeDrumSample(Drum.HiHat, .075, time =>
-        {
-            double next = noise.NextDouble() * 2 - 1;
-            double brightNoise = (next - previous) / 2;
-            previous = next;
-            return .65 * brightNoise * Math.Exp(-44 * time);
-        });
-        return samples;
-    }
-
-    static PianoSample MakeDrumSample(Drum drum, double seconds, Func<double, double> waveform)
-    {
-        short[] data = new short[(int)(Rate * seconds)];
+        short[] data = new short[Rate / 5];
         for (int frame = 0; frame < data.Length; frame++)
         {
             double time = frame / (double)Rate;
+            double phase = 2 * Math.PI * (45 * time + 2.4 * (1 - Math.Exp(-40 * time)));
             double edgeFade = Math.Min(1, Math.Min(time / .001, (data.Length - 1 - frame) / (Rate * .004)));
-            data[frame] = (short)(short.MaxValue * waveform(time) * edgeFade);
+            double wave = .9 * Math.Sin(phase) * Math.Exp(-22 * time);
+            data[frame] = (short)(short.MaxValue * wave * edgeFade);
         }
-        return new PianoSample { Data = data, Rate = Rate, Root = FirstDrumNote + (int)drum };
+        return new PianoSample { Data = data, Rate = Rate, Root = CountInKickNote };
     }
 
     public void Sustain(int channel, bool down)
