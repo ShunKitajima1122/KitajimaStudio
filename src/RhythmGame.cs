@@ -17,7 +17,9 @@ sealed class RhythmGame : PadGameWindow
     const int CalibrationSamples = 7;
     const int CalibrationIntervalMs = 500;
     const int CalibrationFlashMs = 125;
-    const int MinDelayMs = 30;
+    const int CalibrationColumnMs = 50;
+    const int CalibrationTravelMs = (Columns - 1) * CalibrationColumnMs;
+    const int CalibrationLimitMs = 45000;
     const int MaxDelayMs = BeatMs - HitToleranceMs;
     const int AudioLeadMs = 60; // The piano mixer queues seven 10 ms buffers.
     static readonly Color Guide = Color.FromArgb(52, 52, 52);
@@ -222,7 +224,7 @@ sealed class RhythmGame : PadGameWindow
     {
         _calibrating = true;
         _sampleCount = 0;
-        Status.Text = "0.5秒ごとの音と黄色の光に合わせて、右端のどちらかを押してください。";
+        Status.Text = "青い光が右端に着いて黄色に変わる瞬間に、右端のどちらかを押してください。";
         _cueShownAt = -1;
         _cueAudioQueued = _cueLit = _cueAccepted = false;
         _nextCue = CalibrationIntervalMs;
@@ -233,11 +235,15 @@ sealed class RhythmGame : PadGameWindow
 
     void AdvanceCalibration(long now)
     {
-        if (_cueLit && now - _cueShownAt >= CalibrationFlashMs)
+        if (now >= CalibrationLimitMs)
         {
             DrawGuides(Guide);
-            _cueLit = false;
+            StopGame("45秒以内に7回測定できませんでした。「校正」でやり直せます。", true);
+            return;
         }
+
+        if (_cueLit && now - _cueShownAt >= CalibrationFlashMs)
+            _cueLit = false;
 
         long lateBy = now - _nextCue;
         if (lateBy >= CalibrationFlashMs)
@@ -253,9 +259,20 @@ sealed class RhythmGame : PadGameWindow
             Audio.Note(Piano.PadGameChannel, 79, 105, 100);
             _cueAudioQueued = true;
         }
-        if (now >= _nextCue)
+        long untilCue = _nextCue - now;
+        bool arrived = untilCue <= 0;
+        PrepareGuides(arrived || _cueLit ? Target : Guide);
+        if (!arrived && untilCue <= CalibrationTravelMs)
         {
-            DrawGuides(Target);
+            int columnsLeft = (int)((untilCue + CalibrationColumnMs - 1) / CalibrationColumnMs);
+            int column = Columns - 1 - columnsLeft;
+            _lights[column] = Traveling;
+            _lights[Columns + column] = Traveling;
+        }
+
+        Pads.SetFrame(_lights);
+        if (arrived)
+        {
             _cueShownAt = _clock.ElapsedMilliseconds;
             _cueLit = true;
             _cueAccepted = false;
@@ -270,7 +287,7 @@ sealed class RhythmGame : PadGameWindow
             return;
 
         long delay = now - _cueShownAt;
-        if (delay < MinDelayMs || delay >= MaxDelayMs)
+        if (delay < 0 || delay >= MaxDelayMs || now >= CalibrationLimitMs)
             return;
 
         _cueAccepted = true;
@@ -295,7 +312,7 @@ sealed class RhythmGame : PadGameWindow
         try
         {
             int delay;
-            return int.TryParse(File.ReadAllText(path), out delay) && delay >= MinDelayMs && delay < MaxDelayMs
+            return int.TryParse(File.ReadAllText(path), out delay) && delay >= 0 && delay < MaxDelayMs
                 ? (int?)delay : null;
         }
         catch (IOException) { return null; }
