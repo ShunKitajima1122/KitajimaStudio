@@ -46,6 +46,7 @@ sealed class RhythmGame : PadGameWindow
     bool _cueAccepted;
     int _accompanimentStep;
     int _nextMelodyNote;
+    int _nextPianoNote;
     int _nextJudgment;
     readonly int[] _results = new int[(int)Judgment.Miss + 1];
     int _strays;
@@ -58,6 +59,7 @@ sealed class RhythmGame : PadGameWindow
         Controls.Add(songLabel);
         _songPicker.AccessibleName = "曲";
         _songPicker.DropDownStyle = ComboBoxStyle.DropDownList;
+        _songPicker.MaxDropDownItems = 12;
         _songPicker.SetBounds(56, 173, 362, 25);
         _songPicker.Items.AddRange(RhythmSong.Library);
         _songPicker.SelectedIndex = 0;
@@ -93,7 +95,7 @@ sealed class RhythmGame : PadGameWindow
     {
         _calibrating = false;
         _judgments = new Judgment[_song.Notes.Length];
-        _accompanimentStep = _nextMelodyNote = _nextJudgment = 0;
+        _accompanimentStep = _nextMelodyNote = _nextPianoNote = _nextJudgment = 0;
         ResetScore();
         Status.Text = "曲に合わせて、右端が光るタイミングを待ってください。";
         _clock.Restart();
@@ -111,7 +113,7 @@ sealed class RhythmGame : PadGameWindow
         double now = _clock.Elapsed.TotalMilliseconds;
         PlayDueMusic(now);
         JudgeExpired(now);
-        if (_nextJudgment == _song.Notes.Length && now >= IntroMs + _song.BeatCount * _song.BeatMs + ColumnMs)
+        if (_nextJudgment == _song.Notes.Length && now >= IntroMs + _song.DurationMs + ColumnMs)
         {
             DrawGuides(Guide);
             StopGame("曲が終わりました。" + Environment.NewLine +
@@ -236,12 +238,12 @@ sealed class RhythmGame : PadGameWindow
 
     double ArrivalTime(int note)
     {
-        return IntroMs + _song.Notes[note].Tick * _song.BeatMs / RhythmSong.TicksPerBeat;
+        return IntroMs + _song.Notes[note].Tick * _song.TickMs;
     }
 
     int TargetPad(int note)
     {
-        return _song.Notes[note].Pitch >= 72 ? Columns - 1 : FlkeyPads.Count - 1;
+        return _song.Notes[note].Pitch >= _song.LaneSplit ? Columns - 1 : FlkeyPads.Count - 1;
     }
 
     void PrepareGuides(Color color)
@@ -407,13 +409,19 @@ sealed class RhythmGame : PadGameWindow
     void PlayDueMusic(double now)
     {
         double audioTime = now + AudioLeadMs;
-        int accompanimentLength = CountInSteps + _song.BeatCount * 2;
+        int accompanimentLength = CountInSteps + _song.Chords.Length * RhythmSong.BeatsPerBar * 2;
         while (_accompanimentStep < accompanimentLength && audioTime >= AccompanimentTime(_accompanimentStep))
         {
             // Skip outdated events after a stall instead of playing them together.
             if (audioTime < AccompanimentTime(_accompanimentStep + 1))
                 PlayAccompaniment(_accompanimentStep - CountInSteps);
             _accompanimentStep++;
+        }
+
+        if (_song.PianoScore.Length > 0)
+        {
+            PlayPianoScore(audioTime);
+            return;
         }
 
         while (_nextMelodyNote < _song.Notes.Length && audioTime >= ArrivalTime(_nextMelodyNote))
@@ -431,11 +439,31 @@ sealed class RhythmGame : PadGameWindow
         }
     }
 
+    void PlayPianoScore(double audioTime)
+    {
+        var score = _song.PianoScore;
+        while (_nextPianoNote < score.Length)
+        {
+            var note = score[_nextPianoNote];
+            double arrival = IntroMs + note.Tick * _song.TickMs;
+            if (audioTime < arrival)
+                break;
+
+            double duration = note.Duration * _song.TickMs;
+            if (audioTime < arrival + Math.Min(ColumnMs, duration))
+            {
+                int remaining = Math.Max(1, (int)Math.Round(arrival + duration - audioTime));
+                Audio.Note(Piano.PadGameChannel, note.Pitch, note.Velocity, remaining);
+            }
+            _nextPianoNote++;
+        }
+    }
+
     void PlayAccompaniment(int step)
     {
         if (step < 0)
         {
-            int note = _song.Chords[0].Root + (step % 2 == 0 ? 0 : 7);
+            int note = _song.CountInRoot + (step % 2 == 0 ? 0 : 7);
             Audio.Note(Piano.PadGameChannel, note, 68, 135);
             return;
         }

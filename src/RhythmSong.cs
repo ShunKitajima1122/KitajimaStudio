@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 
 sealed class RhythmSong
 {
@@ -30,23 +31,62 @@ sealed class RhythmSong
         }
     }
 
+    public struct PianoNote
+    {
+        public readonly int Tick, Pitch, Duration, Velocity;
+
+        public PianoNote(int tick, int pitch, int duration, int velocity)
+        {
+            Tick = tick;
+            Pitch = pitch;
+            Duration = duration;
+            Velocity = velocity;
+        }
+    }
+
+    static readonly Chord[] NoChords = new Chord[0];
+    static readonly PianoNote[] NoPianoScore = new PianoNote[0];
+
     public readonly string Title;
     public readonly int Tempo;
-    public readonly int OffbeatTick;
+    public readonly int OffbeatTick = 6;
+    public readonly int Resolution = TicksPerBeat;
+    public readonly int EndTick;
+    public readonly int LaneSplit = 72;
+    public readonly int CountInRoot;
     public readonly Note[] Notes;
-    public readonly Chord[] Chords;
+    public readonly Chord[] Chords = NoChords;
+    public readonly PianoNote[] PianoScore = NoPianoScore;
 
-    RhythmSong(string title, int tempo, int offbeatTick, Chord[] chords, Note[] notes)
+    RhythmSong(string title, int tempo, Note[] notes)
     {
         Title = title;
         Tempo = tempo;
-        OffbeatTick = offbeatTick;
-        Chords = chords;
         Notes = notes;
     }
 
-    public int BeatCount { get { return Chords.Length * BeatsPerBar; } }
+    RhythmSong(string title, int tempo, int offbeatTick, Chord[] chords, Note[] notes)
+        : this(title, tempo, notes)
+    {
+        OffbeatTick = offbeatTick;
+        Chords = chords;
+        EndTick = chords.Length * BarTicks;
+        CountInRoot = chords[0].Root;
+    }
+
+    public RhythmSong(string title, int tempo, int resolution, int endTick, int laneSplit, int countInRoot,
+        Note[] notes, PianoNote[] score) : this(title, tempo, notes)
+    {
+        Resolution = resolution;
+        EndTick = endTick;
+        LaneSplit = laneSplit;
+        CountInRoot = countInRoot;
+        PianoScore = score;
+    }
+
     public double BeatMs { get { return 60000.0 / Tempo; } }
+    public double TickMs { get { return BeatMs / Resolution; } }
+    public double DurationMs { get { return EndTick * TickMs; } }
 
     public override string ToString()
     {
@@ -84,7 +124,7 @@ sealed class RhythmSong
     static readonly Chord D = new Chord(50);
     static readonly Chord E = new Chord(52);
 
-    public static readonly RhythmSong[] Library =
+    public static readonly RhythmSong[] Library = new[]
     {
         new RhythmSong("青いステップ", 120, 6, new[] { C, Am, F, G, C, Am, F, G, C, Am, F, G }, QuarterNotes(
             67, 72, 76, 74,   69, 72, 76,  0,
@@ -128,5 +168,5 @@ sealed class RhythmSong
             new[] { 0, 81, 6, 69, 12, 78, 18, 66, 24, 74, 30, 69, 36, 81 },
             new[] { 0, 67, 6, 76, 12, 64, 18, 79, 24, 67, 30, 84, 42, 76 },
             new[] { 0, 71, 6, 79, 12, 67, 18, 83, 24, 71, 30, 74, 36, 79 }))
-    };
+    }.Concat(ClassicalRhythmSongs.CreateLibrary()).ToArray();
 }

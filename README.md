@@ -33,6 +33,23 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 | 夜行スウィング | 156 BPM | 長短のあるスウィング |
 | 疾走ライン | 180 BPM | 8分音符の連打と休符 |
 
+クラシック12曲は、Mutopia Project が Public Domain として公開している楽譜の冒頭を、約17〜26秒のピアノ譜面にしたものです。再生用の音符は両手のパートから採り、パッドのお題には主に旋律の音を使っています。
+
+| 曲 | 作曲者 | 出典 |
+| --- | --- | --- |
+| エリーゼのために | ベートーヴェン | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=931) |
+| トルコ行進曲 K.331 | モーツァルト | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=108) |
+| 歓喜の歌 | ベートーヴェン | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=528) |
+| 平均律クラヴィーア曲集 第1巻 第1番 前奏曲 BWV 846 | J. S. バッハ | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=5) |
+| ジムノペディ 第1番 | サティ | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=37) |
+| アラベスク Op.100-2 | ブルグミュラー | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=203) |
+| ソナチネ Op.36-1 第1楽章 | クレメンティ | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=804) |
+| トロイメライ Op.15-7 | シューマン | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=504) |
+| 雨だれの前奏曲 Op.28-15 | ショパン | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=471) |
+| 子犬のワルツ Op.64-1 | ショパン | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=483) |
+| トロルドハウゲンの婚礼の日 Op.65-6 | グリーグ | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=781) |
+| エンターテイナー | ジョプリン | [Mutopia](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=263) |
+
 判定は右端への到達時刻（校正済みの場合は遅延補正後）を基準に、早押し・遅押しの両方に適用します。判定範囲が重なったら、押した段にあるお題のうち、時刻が最も近いものを優先します。
 
 | 判定 | 基準時刻からのずれ |
@@ -55,7 +72,7 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\KitajimaStudio.exe
 ```
