@@ -15,6 +15,8 @@ sealed class RhythmGame : PadGameWindow
     const int TravelMs = (Columns - 1) * StepMs;
     const int HitToleranceMs = 100;
     const int CalibrationSamples = 7;
+    const int CalibrationIntervalMs = 500;
+    const int CalibrationFlashMs = 125;
     const int MinDelayMs = 30;
     const int MaxDelayMs = BeatMs - HitToleranceMs;
     const int AudioLeadMs = 60; // The piano mixer queues seven 10 ms buffers.
@@ -40,7 +42,6 @@ sealed class RhythmGame : PadGameWindow
     readonly Stopwatch _clock = new Stopwatch();
     readonly Judgment[] _judgments = new Judgment[Melody.Length];
     readonly Color[] _lights = new Color[FlkeyPads.Count];
-    readonly Random _random = new Random();
     readonly int[] _samples = new int[CalibrationSamples];
     readonly string _calibrationPath;
     int? _delayMs;
@@ -49,6 +50,8 @@ sealed class RhythmGame : PadGameWindow
     long _nextCue;
     long _cueShownAt;
     bool _cueAudioQueued;
+    bool _cueLit;
+    bool _cueAccepted;
     int _musicStep;
     int _nextJudgment;
     int _hits;
@@ -219,30 +222,30 @@ sealed class RhythmGame : PadGameWindow
     {
         _calibrating = true;
         _sampleCount = 0;
-        Status.Text = "音が鳴って右端が黄色に変わったら、右端のどちらかをすぐ押してください。";
-        _clock.Restart();
-        ScheduleCue();
-        GameTimer.Start();
-    }
-
-    void ScheduleCue()
-    {
+        Status.Text = "0.5秒ごとの音と黄色の光に合わせて、右端のどちらかを押してください。";
         _cueShownAt = -1;
-        _cueAudioQueued = false;
-        _nextCue = _clock.ElapsedMilliseconds + _random.Next(850, 1351);
+        _cueAudioQueued = _cueLit = _cueAccepted = false;
+        _nextCue = CalibrationIntervalMs;
         DrawGuides(Guide);
+        _clock.Restart();
+        GameTimer.Start();
     }
 
     void AdvanceCalibration(long now)
     {
-        if (_cueShownAt >= 0)
+        if (_cueLit && now - _cueShownAt >= CalibrationFlashMs)
         {
-            if (now - _cueShownAt >= MaxDelayMs)
-            {
-                Status.Text = "次の音と光に合わせてください。 " + _sampleCount + " / " + CalibrationSamples;
-                ScheduleCue();
-            }
-            return;
+            DrawGuides(Guide);
+            _cueLit = false;
+        }
+
+        long lateBy = now - _nextCue;
+        if (lateBy >= CalibrationFlashMs)
+        {
+            // Skip expired flashes if the message loop stalled, keeping the original beat grid.
+            long skipped = (lateBy + CalibrationIntervalMs - CalibrationFlashMs) / CalibrationIntervalMs;
+            _nextCue += skipped * CalibrationIntervalMs;
+            _cueAudioQueued = false;
         }
 
         if (!_cueAudioQueued && now + AudioLeadMs >= _nextCue)
@@ -254,23 +257,27 @@ sealed class RhythmGame : PadGameWindow
         {
             DrawGuides(Target);
             _cueShownAt = _clock.ElapsedMilliseconds;
+            _cueLit = true;
+            _cueAccepted = false;
+            _nextCue += CalibrationIntervalMs;
+            _cueAudioQueued = false;
         }
     }
 
     void RecordCalibrationPress(int pad, long now)
     {
-        if (_cueShownAt < 0 || (pad != Columns - 1 && pad != FlkeyPads.Count - 1))
+        if (_cueShownAt < 0 || _cueAccepted || (pad != Columns - 1 && pad != FlkeyPads.Count - 1))
             return;
 
         long delay = now - _cueShownAt;
         if (delay < MinDelayMs || delay >= MaxDelayMs)
             return;
 
+        _cueAccepted = true;
         _samples[_sampleCount++] = (int)delay;
         if (_sampleCount < CalibrationSamples)
         {
             Status.Text = "測定 " + _sampleCount + " / " + CalibrationSamples + "。次の合図を待ってください。";
-            ScheduleCue();
             return;
         }
 
