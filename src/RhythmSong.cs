@@ -53,7 +53,6 @@ sealed class RhythmSong
     public readonly int Resolution = TicksPerBeat;
     public readonly int EndTick;
     public readonly int LaneSplit = 72;
-    public readonly int CountInRoot;
     public readonly Note[] Notes;
     public readonly Chord[] Chords = NoChords;
     public readonly PianoNote[] PianoScore = NoPianoScore;
@@ -71,16 +70,14 @@ sealed class RhythmSong
         OffbeatTick = offbeatTick;
         Chords = chords;
         EndTick = chords.Length * BarTicks;
-        CountInRoot = chords[0].Root;
     }
 
-    public RhythmSong(string title, int tempo, int resolution, int endTick, int laneSplit, int countInRoot,
+    public RhythmSong(string title, int tempo, int resolution, int endTick, int laneSplit,
         Note[] notes, PianoNote[] score) : this(title, tempo, notes)
     {
         Resolution = resolution;
         EndTick = endTick;
         LaneSplit = laneSplit;
-        CountInRoot = countInRoot;
         PianoScore = score;
     }
 

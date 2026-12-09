@@ -7,7 +7,7 @@
         return new[]
         {
             // Mutopia piece 931
-            Excerpt("エリーゼのために", 80, 2352, 74, 45, new[]
+            Excerpt("エリーゼのために", 80, 2352, 74, new[]
             {
                 // Target tick, pitch
                    0,  76,     24,  75,     48,  76,     72,  75,     96,  76,    120,  71,    144,  74,
@@ -53,7 +53,7 @@
                 2328,  52,  24,  62,
             }),
             // Mutopia piece 108
-            Excerpt("トルコ行進曲", 112, 3168, 77, 45, new[]
+            Excerpt("トルコ行進曲", 112, 3168, 77, new[]
             {
                 // Target tick, pitch
                    0,  71,     48,  68,     96,  72,    192,  74,    240,  71,    288,  76,    384,  77,
@@ -116,7 +116,7 @@
                 3120,  68,  24,  90,   3144,  69,  24,  90,
             }),
             // Mutopia piece 528
-            Excerpt("歓喜の歌", 112, 3072, 71, 43, new[]
+            Excerpt("歓喜の歌", 112, 3072, 71, new[]
             {
                 // Target tick, pitch
                    0,  71,     96,  71,    192,  72,    288,  74,    384,  74,    480,  72,    528,  69,
@@ -158,7 +158,7 @@
                 2880,  43, 192, 127,   2880,  59, 192, 127,   2880,  62, 192, 127,   2880,  67, 192, 127,
             }),
             // Mutopia piece 5
-            Excerpt("平均律 第1巻 第1番 前奏曲", 88, 3072, 74, 48, new[]
+            Excerpt("平均律 第1巻 第1番 前奏曲", 88, 3072, 74, new[]
             {
                 // Target tick, pitch
                    0,  60,     48,  67,     96,  76,    144,  72,    240,  67,    288,  76,    336,  72,
@@ -205,7 +205,7 @@
                 2976,  72,  24,  90,   3000,  64,  24,  90,   3024,  67,  24,  90,   3048,  72,  24,  90,
             }),
             // Mutopia piece 37
-            Excerpt("ジムノペディ 第1番", 84, 3456, 69, 43, new[]
+            Excerpt("ジムノペディ 第1番", 84, 3456, 69, new[]
             {
                 // Target tick, pitch
                    0,  43,     96,  66,    384,  66,    672,  66,    960,  66,   1248,  78,   1344,  81,
@@ -231,7 +231,7 @@
                 3264,  61, 192,  95,   3264,  66, 192,  95,
             }),
             // Mutopia piece 203
-            Excerpt("アラベスク（ブルグミュラー）", 152, 4032, 74, 45, new[]
+            Excerpt("アラベスク（ブルグミュラー）", 152, 4032, 74, new[]
             {
                 // Target tick, pitch
                    0,  64,     96,  64,    192,  64,    288,  64,    384,  69,    432,  72,    480,  69,
@@ -290,7 +290,7 @@
                 3936,  64,  96,  69,   3936,  76,  48,  69,
             }),
             // Mutopia piece 804
-            Excerpt("ソナチネ Op.36-1 第1楽章", 144, 3840, 74, 48, new[]
+            Excerpt("ソナチネ Op.36-1 第1楽章", 144, 3840, 74, new[]
             {
                 // Target tick, pitch
                    0,  72,     96,  76,    144,  72,    192,  67,    288,  67,    384,  72,    480,  76,
@@ -329,7 +329,7 @@
                 3648,  78,  48,  90,   3696,  79,  48,  90,   3744,  81,  48,  90,   3792,  83,  48,  90,
             }),
             // Mutopia piece 504
-            Excerpt("トロイメライ", 76, 2784, 72, 41, new[]
+            Excerpt("トロイメライ", 76, 2784, 72, new[]
             {
                 // Target tick, pitch
                    0,  60,     96,  65,    192,  60,    336,  64,    384,  65,    432,  69,    480,  72,
@@ -367,7 +367,7 @@
                 2736,  60,  48, 127,   2736,  66,  48, 127,   2736,  75,  48, 127,
             }),
             // Mutopia piece 471
-            Excerpt("雨だれの前奏曲", 76, 3072, 75, 49, new[]
+            Excerpt("雨だれの前奏曲", 76, 3072, 75, new[]
             {
                 // Target tick, pitch
                    0,  77,     72,  73,     96,  68,    288,  70,    384,  72,    672,  73,    768,  75,
@@ -410,7 +410,7 @@
                 2976,  72,  48,  90,   3024,  56,  48,  90,   3024,  73,  48,  90,
             }),
             // Mutopia piece 483
-            Excerpt("子犬のワルツ", 156, 5760, 72, 49, new[]
+            Excerpt("子犬のワルツ", 156, 5760, 72, new[]
             {
                 // Target tick, pitch
                    0,  68,     96,  67,    144,  68,    192,  72,    240,  70,    288,  67,    336,  68,
@@ -488,7 +488,7 @@
                 5664,  75,  48,  90,   5712,  76,  48,  90,
             }),
             // Mutopia piece 781
-            Excerpt("トロルドハウゲンの婚礼の日", 126, 3840, 73, 45, new[]
+            Excerpt("トロルドハウゲンの婚礼の日", 126, 3840, 73, new[]
             {
                 // Target tick, pitch
                    0,  45,     96,  57,    144,  57,    192,  57,    480,  57,    528,  57,    576,  57,
@@ -561,7 +561,7 @@
                 3744,  50,  48, 127,   3744,  57,  48, 127,   3792,  50,  48, 127,   3792,  57,  48, 127,
             }),
             // Mutopia piece 263
-            Excerpt("エンターテイナー", 116, 3456, 84, 48, new[]
+            Excerpt("エンターテイナー", 116, 3456, 84, new[]
             {
                 // Target tick, pitch
                    0,  86,     48,  84,    120,  83,    192,  74,    240,  72,    312,  71,    384,  62,
@@ -656,7 +656,7 @@
         };
     }
 
-    static RhythmSong Excerpt(string title, int tempo, int endTick, int laneSplit, int countInRoot, int[] targets, int[] music)
+    static RhythmSong Excerpt(string title, int tempo, int endTick, int laneSplit, int[] targets, int[] music)
     {
         var chart = new RhythmSong.Note[targets.Length / 2];
         for (int i = 0; i < chart.Length; i++)
@@ -668,6 +668,6 @@
             int start = i * 4;
             score[i] = new RhythmSong.PianoNote(music[start], music[start + 1], music[start + 2], music[start + 3]);
         }
-        return new RhythmSong(title, tempo, ScoreTicksPerBeat, endTick, laneSplit, countInRoot, chart, score);
+        return new RhythmSong(title, tempo, ScoreTicksPerBeat, endTick, laneSplit, chart, score);
     }
 }

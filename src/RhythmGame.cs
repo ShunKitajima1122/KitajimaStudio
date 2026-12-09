@@ -464,8 +464,14 @@ sealed class RhythmGame : PadGameWindow
     {
         if (step < 0)
         {
-            int note = _song.CountInRoot + (step % 2 == 0 ? 0 : 7);
-            Audio.Note(Piano.PadGameChannel, note, 68, 135);
+            int countInStep = step + CountInSteps;
+            bool offbeat = countInStep % 2 != 0;
+            Audio.PlayCountInDrum(Piano.Drum.HiHat, offbeat ? 72 : 80);
+            if (!offbeat)
+            {
+                Piano.Drum drum = countInStep % 4 == 0 ? Piano.Drum.Kick : Piano.Drum.Snare;
+                Audio.PlayCountInDrum(drum, countInStep == 0 ? 108 : 100);
+            }
             return;
         }
 
