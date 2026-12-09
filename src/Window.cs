@@ -94,11 +94,7 @@ sealed class PianoWindow : Form
 
         Button game = MakeButton("ゲーム", 443, 24, 97);
         game.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        game.Click += (sender, args) =>
-        {
-            using (PadGame dialog = new PadGame(() => _port ?? FindPort().Name, _piano))
-                dialog.ShowDialog(this);
-        };
+        game.Click += (sender, args) => ShowGames();
         Controls.Add(game);
 
         _syncButton = MakeButton("音域を同期", 549, 24, 122);
@@ -164,6 +160,47 @@ sealed class PianoWindow : Form
                 _monitor.Start();
         };
         UpdateActivity();
+    }
+
+    void ShowGames()
+    {
+        DialogResult choice;
+        using (Form menu = new Form
+        {
+            Text = "ゲーム",
+            AutoScaleMode = AutoScaleMode.Dpi,
+            ClientSize = new Size(342, 84),
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false,
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = Background,
+            ForeColor = Ink,
+            Font = Font
+        })
+        {
+            Button memory = MakeButton("記憶力テスト", 20, 22, 146);
+            memory.DialogResult = DialogResult.OK;
+            menu.Controls.Add(memory);
+            menu.AcceptButton = memory;
+            Button rhythm = MakeButton("リズムゲーム", 176, 22, 146);
+            rhythm.DialogResult = DialogResult.Yes;
+            menu.Controls.Add(rhythm);
+            choice = menu.ShowDialog(this);
+        }
+
+        Func<string> findKeyboard = () => _port ?? FindPort().Name;
+        if (choice == DialogResult.OK)
+        {
+            using (PadGame dialog = new PadGame(findKeyboard, _piano))
+                dialog.ShowDialog(this);
+        }
+        else if (choice == DialogResult.Yes)
+        {
+            using (RhythmGame dialog = new RhythmGame(findKeyboard, _piano))
+                dialog.ShowDialog(this);
+        }
     }
 
     Button MakeButton(string text, int x, int y, int width)

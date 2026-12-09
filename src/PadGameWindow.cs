@@ -1,0 +1,150 @@
+﻿using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+abstract class PadGameWindow : Form
+{
+    protected readonly Piano Audio;
+    protected readonly FlkeyPads Pads = new FlkeyPads();
+    protected readonly Timer GameTimer = new Timer();
+    protected readonly Label Score;
+    protected readonly Label Status;
+    readonly Func<string> _findKeyboard;
+    readonly Timer _monitor = new Timer { Interval = 1500 };
+    readonly Button _start;
+    bool _playing;
+
+    protected PadGameWindow(string title, string instructions, Func<string> findKeyboard, Piano piano)
+    {
+        Audio = piano;
+        _findKeyboard = findKeyboard;
+        Text = title;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(440, 234);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        BackColor = Color.FromArgb(20, 25, 34);
+        ForeColor = Color.FromArgb(239, 242, 249);
+        Font = new Font("Yu Gothic UI", 10);
+
+        AddLabel(instructions, 20, 48);
+        Score = AddLabel("", 72, 27);
+        Status = AddLabel("「開始」を押してください。", 106, 57);
+        _start = AddButton("開始", 200);
+        _start.Click += (sender, args) => StartGame();
+        AcceptButton = _start;
+        Button close = AddButton("閉じる", 312);
+        close.DialogResult = DialogResult.Cancel;
+        CancelButton = close;
+
+        GameTimer.Tick += (sender, args) => RunGame(Advance);
+        _monitor.Tick += (sender, args) =>
+        {
+            if (!Pads.IsPresent())
+                DeviceDisconnected();
+        };
+    }
+
+    Label AddLabel(string text, int top, int height)
+    {
+        Label label = new Label { Text = text };
+        label.SetBounds(22, top, 396, height);
+        Controls.Add(label);
+        return label;
+    }
+
+    Button AddButton(string text, int left)
+    {
+        Button button = new Button { Text = text, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(36, 45, 59) };
+        button.FlatAppearance.BorderColor = Color.FromArgb(66, 82, 105);
+        button.SetBounds(left, 176, 106, 36);
+        Controls.Add(button);
+        return button;
+    }
+
+    protected abstract void BeginGame();
+    protected abstract void Advance();
+    protected abstract void PressPad(int pad);
+
+    void StartGame()
+    {
+        _playing = true;
+        RunGame(() =>
+        {
+            Pads.Open(_findKeyboard(), Handle);
+            Pads.Clear();
+            _start.Enabled = false;
+            _monitor.Start();
+            BeginGame();
+        });
+    }
+
+    void RunGame(Action action)
+    {
+        if (!_playing)
+            return;
+        try
+        {
+            action();
+        }
+        catch (InvalidOperationException error)
+        {
+            StopGame(error.Message);
+        }
+    }
+
+    protected void StopGame(string message)
+    {
+        ReleaseGame();
+        Status.Text = message;
+        _start.Text = "再挑戦";
+        _start.Enabled = true;
+    }
+
+    void ReleaseGame()
+    {
+        _playing = false;
+        GameTimer.Stop();
+        _monitor.Stop();
+        Audio.Clear(Piano.PadGameChannel, true);
+        Pads.Dispose();
+    }
+
+    void DeviceDisconnected()
+    {
+        StopGame("FLkey との接続が切れました。接続し直して「再挑戦」を押してください。");
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (Pads != null && Pads.OwnsInput(message.WParam))
+        {
+            if (message.Msg == MidiInput.Data || message.Msg == MidiInput.MoreData)
+            {
+                int packed = unchecked((int)message.LParam.ToInt64());
+                int pad = FlkeyPads.PressedPad(packed);
+                if (pad >= 0)
+                    RunGame(() => PressPad(pad));
+                else if ((packed & 0xFFFF) == 0x03BF && ((packed >> 16) & 0x7F) != FlkeyPads.PadLayout)
+                    StopGame("FLkey のパッドモードが変わりました。「再挑戦」でゲームに戻れます。");
+            }
+            else if (message.Msg == MidiInput.Closed)
+                DeviceDisconnected();
+        }
+        base.WndProc(ref message);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            ReleaseGame();
+            GameTimer.Dispose();
+            _monitor.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

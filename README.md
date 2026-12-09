@@ -14,11 +14,17 @@ Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッ�
 
 FLkey本体でオクターブを変更すると、次に鍵盤を弾いたときに変更後の音程が届きます。現在の表示範囲を外れる音を弾くと、画面の鍵盤も移動します。本体と画面の音域を正確にそろえるには、画面の「音域を同期」を押して、FLkeyの一番左の白鍵を弾いてください。
 
-## パッド記憶ゲーム
+## ゲーム
 
-1. FLkey 37 を USB で接続して、「ゲーム」→「開始」を押します。
-2. 16 個のパッドのうち青く光ったパッドの順番を覚えます。「同じ順に押してください」と表示されたら、本体のパッドを順に押します。
-3. 青く光るときはパッドごとに異なる音が鳴ります。正解すると緑に光って同じ音が鳴り、不正解だと赤に光って失敗音が鳴ります。ラウンドをクリアするたびに順番が 1 つ増えます。終了後は「再挑戦」で最初から遊べます。
+FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びたい項目を選んで「開始」を押します。
+
+### 記憶力テスト
+
+青く光るパッドの順番を覚え、「同じ順に押してください」と表示されたら本体のパッドを順に押します。パッドごとに異なる音があり、正解すると緑に光って同じ音が鳴ります。不正解だと赤に光って失敗音が鳴ります。ラウンドをクリアするたびに、1つ長い新しい順番がランダムに選ばれます。
+
+### リズムゲーム
+
+曲に合わせて、上段・下段の青い光が左から右に進みます。光が右端で黄色に変わったら、その段の一番右のパッドを押してください。ヒット、ミス、空振りが画面に表示されます。曲が終わったら「再挑戦」で最初から遊べます。
 
 ゲームでは FLkey の DAW 用 MIDI 入出力を使います。ポートが使用中と表示されたら、FL Studio などを閉じて再挑戦してください。
 
@@ -29,7 +35,7 @@ FLkey本体でオクターブを変更すると、次に鍵盤を弾いたとき
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\PadGame.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\KitajimaStudio.exe
 ```

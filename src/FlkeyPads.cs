@@ -9,6 +9,8 @@ sealed class FlkeyPads : IDisposable
     public const int Count = 16;
     public const int PadLayout = 2; // FLkey Channel Rack
     static readonly byte[] ChannelRackNotes = { 96, 97, 98, 99, 100, 101, 102, 103, 112, 113, 114, 115, 116, 117, 118, 119 };
+    static readonly byte[] LedHeader = { 0xF0, 0x00, 0x20, 0x29, 0x02, 0x11, 0x01 };
+    readonly int[] _colors = new int[Count];
     const uint StillPlaying = 65;
     static readonly uint HeaderSize = (uint)Marshal.SizeOf(typeof(MidiHeader));
     IntPtr _input;
@@ -103,32 +105,65 @@ sealed class FlkeyPads : IDisposable
 
     public void SetColor(int pad, Color rgb)
     {
-        SendSysEx(ColorMessage(pad, rgb));
+        byte[] message = LedMessage(5);
+        WriteColor(message, LedHeader.Length, pad, rgb);
+        SendSysEx(message);
+        _colors[pad] = rgb.ToArgb() & 0xFFFFFF;
     }
 
-    static byte[] ColorMessage(int pad, Color rgb)
+    public void SetFrame(Color[] frame)
+    {
+        int changed = 0;
+        for (int pad = 0; pad < Count; pad++)
+            if (_colors[pad] != (frame[pad].ToArgb() & 0xFFFFFF))
+                changed++;
+        if (changed == 0)
+            return;
+
+        byte[] message = LedMessage(changed * 5);
+        int offset = LedHeader.Length;
+        for (int pad = 0; pad < Count; pad++)
+        {
+            if (_colors[pad] == (frame[pad].ToArgb() & 0xFFFFFF))
+                continue;
+            WriteColor(message, offset, pad, frame[pad]);
+            offset += 5;
+        }
+
+        SendSysEx(message);
+        for (int pad = 0; pad < Count; pad++)
+            _colors[pad] = frame[pad].ToArgb() & 0xFFFFFF;
+    }
+
+    static void WriteColor(byte[] message, int offset, int pad, Color rgb)
     {
         // The FLkey LED protocol uses 7-bit RGB values and the note of the active pad layout.
-        return new byte[] { 0xF0, 0x00, 0x20, 0x29, 0x02, 0x11, 0x01, 0x43, ChannelRackNotes[pad], (byte)(rgb.R >> 1), (byte)(rgb.G >> 1), (byte)(rgb.B >> 1), 0xF7 };
+        message[offset] = 0x43;
+        message[offset + 1] = ChannelRackNotes[pad];
+        message[offset + 2] = (byte)(rgb.R >> 1);
+        message[offset + 3] = (byte)(rgb.G >> 1);
+        message[offset + 4] = (byte)(rgb.B >> 1);
+    }
+
+    static byte[] LedMessage(int payloadLength)
+    {
+        byte[] message = new byte[LedHeader.Length + payloadLength + 1];
+        LedHeader.CopyTo(message, 0);
+        message[message.Length - 1] = 0xF7;
+        return message;
     }
 
     public void Clear()
     {
-        SendSysEx(ClearMessage());
-    }
-
-    static byte[] ClearMessage()
-    {
-        byte[] message = new byte[8 + Count * 3];
-        byte[] header = { 0xF0, 0x00, 0x20, 0x29, 0x02, 0x11, 0x01 };
-        header.CopyTo(message, 0);
+        byte[] message = LedMessage(Count * 3);
         for (int pad = 0; pad < Count; pad++)
         {
-            message[header.Length + pad * 3] = 0x40;
-            message[header.Length + pad * 3 + 1] = ChannelRackNotes[pad];
+            int offset = LedHeader.Length + pad * 3;
+            message[offset] = 0x40;
+            message[offset + 1] = ChannelRackNotes[pad];
         }
-        message[message.Length - 1] = 0xF7;
-        return message;
+        SendSysEx(message);
+        Array.Clear(_colors, 0, _colors.Length);
     }
 
     void SendSysEx(byte[] bytes)
