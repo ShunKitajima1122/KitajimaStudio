@@ -16,13 +16,13 @@ abstract class PadGameWindow : Form
     bool _padsOpen;
     bool _playing;
 
-    protected PadGameWindow(string title, string instructions, Func<string> findKeyboard, Piano piano)
+    protected PadGameWindow(string title, string instructions, Func<string> findKeyboard, Piano piano, int optionsHeight = 0)
     {
         Audio = piano;
         _findKeyboard = findKeyboard;
         Text = title;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(440, 234);
+        ClientSize = new Size(440, 234 + optionsHeight);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = false;
         MaximizeBox = false;
@@ -62,7 +62,7 @@ abstract class PadGameWindow : Form
     {
         Button button = new Button { Text = text, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(36, 45, 59) };
         button.FlatAppearance.BorderColor = Color.FromArgb(66, 82, 105);
-        button.SetBounds(left, 176, 106, 36);
+        button.SetBounds(left, ClientSize.Height - 58, 106, 36);
         Controls.Add(button);
         return button;
     }
@@ -108,7 +108,7 @@ abstract class PadGameWindow : Form
         });
     }
 
-    void SetPlaying(bool playing)
+    protected virtual void SetPlaying(bool playing)
     {
         _playing = playing;
         _start.Enabled = !playing;

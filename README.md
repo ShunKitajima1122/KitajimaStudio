@@ -24,7 +24,7 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 
 ### リズムゲーム
 
-上段と下段の一番右のパッドが白く点灯します。曲に合わせて青い光が左から右に進むので、右端が黄色に変わったら、その段の一番右を押してください。ヒット、ミス、空振りが画面に表示されます。曲が終わったら「再挑戦」で最初から遊べます。
+「曲」から「青いステップ」「朝の散歩」「夜の窓」「星のスキップ」を選んで開始します。上段と下段の一番右のパッドが白く点灯します。曲に合わせて青い光が左から右に進むので、右端が黄色に変わったら、その段の一番右を押してください。ヒット、ミス、空振りが画面に表示されます。曲が終わったら「再挑戦」で最初から遊べます。
 
 「校正」を押すと、青い光が左端から右に流れます。0.5秒ごとに光が右端に着いて黄色に変わり、音が鳴るので、右端のどちらかを押してください。7回の測定がそろうまで約4秒が目安です。45秒以内にそろわない場合は校正を終了します。7回の測定の中央値を入力判定に反映し、次回起動用にこのPCへ保存します。
 
@@ -37,7 +37,7 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\KitajimaStudio.exe
 ```
