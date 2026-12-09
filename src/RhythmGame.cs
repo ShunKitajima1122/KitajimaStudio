@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 
 sealed class RhythmGame : PadGameWindow
 {
@@ -12,8 +13,12 @@ sealed class RhythmGame : PadGameWindow
     const int CountInSteps = 8;
     const int IntroMs = CountInSteps * StepMs;
     const int TravelMs = (Columns - 1) * StepMs;
-    const int HitWindowMs = 200;
+    const int HitToleranceMs = 100;
+    const int CalibrationSamples = 7;
+    const int MinDelayMs = 30;
+    const int MaxDelayMs = BeatMs - HitToleranceMs;
     const int AudioLeadMs = 60; // The piano mixer queues seven 10 ms buffers.
+    static readonly Color Guide = Color.FromArgb(52, 52, 52);
     static readonly Color Traveling = Color.FromArgb(0, 105, 255);
     static readonly Color Target = Color.FromArgb(255, 180, 0);
     static readonly Color Hit = Color.FromArgb(0, 210, 40);
@@ -35,6 +40,15 @@ sealed class RhythmGame : PadGameWindow
     readonly Stopwatch _clock = new Stopwatch();
     readonly Judgment[] _judgments = new Judgment[Melody.Length];
     readonly Color[] _lights = new Color[FlkeyPads.Count];
+    readonly Random _random = new Random();
+    readonly int[] _samples = new int[CalibrationSamples];
+    readonly string _calibrationPath;
+    int? _delayMs;
+    bool _calibrating;
+    int _sampleCount;
+    long _nextCue;
+    long _cueShownAt;
+    bool _cueAudioQueued;
     int _musicStep;
     int _nextJudgment;
     int _hits;
@@ -42,14 +56,25 @@ sealed class RhythmGame : PadGameWindow
     int _strays;
 
     public RhythmGame(Func<string> findKeyboard, Piano piano)
-        : base("リズムゲーム", "光が右端で黄色になったら、その段の一番右のパッドを押してください。", findKeyboard, piano)
+        : base("リズムゲーム", "右端の白いパッドが黄色に変わったら、その段の右端を押してください。", findKeyboard, piano)
     {
         GameTimer.Interval = 10;
+        _calibrationPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "KitajimaStudio", "rhythm-delay.txt");
+        _delayMs = LoadDelay(_calibrationPath);
+        if (_delayMs.HasValue)
+            Status.Text = "校正済み　反応の遅延 " + _delayMs.Value + " ms";
+        AddActivityButton("校正", BeginCalibration);
+        Shown += (sender, args) => PreviewPads(() => DrawGuides(Guide));
         UpdateScore();
     }
 
+    int HitStartMs { get { return Math.Max(0, _delayMs.GetValueOrDefault(HitToleranceMs) - HitToleranceMs); } }
+    int HitEndMs { get { return _delayMs.GetValueOrDefault(HitToleranceMs) + HitToleranceMs; } }
+
     protected override void BeginGame()
     {
+        _calibrating = false;
         Array.Clear(_judgments, 0, _judgments.Length);
         _musicStep = _nextJudgment = _hits = _misses = _strays = 0;
         UpdateScore();
@@ -62,11 +87,17 @@ sealed class RhythmGame : PadGameWindow
     protected override void Advance()
     {
         long now = _clock.ElapsedMilliseconds;
+        if (_calibrating)
+        {
+            AdvanceCalibration(now);
+            return;
+        }
         PlayDueMusic(now);
         JudgeExpired(now);
         if (now >= IntroMs + Melody.Length * BeatMs + StepMs)
         {
-            StopGame("曲が終わりました。もう一度遊ぶには「再挑戦」を押してください。");
+            DrawGuides(Guide);
+            StopGame("曲が終わりました。もう一度遊ぶには「再挑戦」を押してください。", true);
             return;
         }
         DrawLights(now);
@@ -75,16 +106,21 @@ sealed class RhythmGame : PadGameWindow
     protected override void PressPad(int pad)
     {
         long now = _clock.ElapsedMilliseconds;
+        if (_calibrating)
+        {
+            RecordCalibrationPress(pad, now);
+            return;
+        }
         JudgeExpired(now);
         if (_nextJudgment >= Melody.Length)
             return;
 
         int beat = _nextJudgment;
         long timeAtTarget = now - ArrivalTime(beat);
-        if (Melody[beat] == 0 || timeAtTarget < 0 || _judgments[beat] != Judgment.Pending)
+        if (Melody[beat] == 0 || timeAtTarget < HitStartMs || _judgments[beat] != Judgment.Pending)
         {
             _strays++;
-            Status.Text = "空振り。右端が黄色になってから押してください。";
+            Status.Text = "空振り。曲と黄色の合図に合わせて押してください。";
         }
         else if (pad == TargetPad(beat))
         {
@@ -103,7 +139,7 @@ sealed class RhythmGame : PadGameWindow
 
     void JudgeExpired(long now)
     {
-        while (_nextJudgment < Melody.Length && now >= ArrivalTime(_nextJudgment) + HitWindowMs)
+        while (_nextJudgment < Melody.Length && now >= ArrivalTime(_nextJudgment) + HitEndMs)
         {
             if (Melody[_nextJudgment] != 0 && _judgments[_nextJudgment] == Judgment.Pending)
             {
@@ -136,9 +172,22 @@ sealed class RhythmGame : PadGameWindow
         return Melody[beat] >= 72 ? Columns - 1 : FlkeyPads.Count - 1;
     }
 
-    void DrawLights(long now)
+    void PrepareGuides(Color color)
     {
         Array.Clear(_lights, 0, _lights.Length);
+        _lights[Columns - 1] = color;
+        _lights[FlkeyPads.Count - 1] = color;
+    }
+
+    void DrawGuides(Color color)
+    {
+        PrepareGuides(color);
+        Pads.SetFrame(_lights);
+    }
+
+    void DrawLights(long now)
+    {
+        PrepareGuides(Guide);
         for (int beat = _nextJudgment; beat < Melody.Length; beat++)
         {
             long elapsed = now - ArrivalTime(beat);
@@ -164,6 +213,98 @@ sealed class RhythmGame : PadGameWindow
             }
         }
         Pads.SetFrame(_lights);
+    }
+
+    void BeginCalibration()
+    {
+        _calibrating = true;
+        _sampleCount = 0;
+        Status.Text = "音が鳴って右端が黄色に変わったら、右端のどちらかをすぐ押してください。";
+        _clock.Restart();
+        ScheduleCue();
+        GameTimer.Start();
+    }
+
+    void ScheduleCue()
+    {
+        _cueShownAt = -1;
+        _cueAudioQueued = false;
+        _nextCue = _clock.ElapsedMilliseconds + _random.Next(850, 1351);
+        DrawGuides(Guide);
+    }
+
+    void AdvanceCalibration(long now)
+    {
+        if (_cueShownAt >= 0)
+        {
+            if (now - _cueShownAt >= MaxDelayMs)
+            {
+                Status.Text = "次の音と光に合わせてください。 " + _sampleCount + " / " + CalibrationSamples;
+                ScheduleCue();
+            }
+            return;
+        }
+
+        if (!_cueAudioQueued && now + AudioLeadMs >= _nextCue)
+        {
+            Audio.Note(Piano.PadGameChannel, 79, 105, 100);
+            _cueAudioQueued = true;
+        }
+        if (now >= _nextCue)
+        {
+            DrawGuides(Target);
+            _cueShownAt = _clock.ElapsedMilliseconds;
+        }
+    }
+
+    void RecordCalibrationPress(int pad, long now)
+    {
+        if (_cueShownAt < 0 || (pad != Columns - 1 && pad != FlkeyPads.Count - 1))
+            return;
+
+        long delay = now - _cueShownAt;
+        if (delay < MinDelayMs || delay >= MaxDelayMs)
+            return;
+
+        _samples[_sampleCount++] = (int)delay;
+        if (_sampleCount < CalibrationSamples)
+        {
+            Status.Text = "測定 " + _sampleCount + " / " + CalibrationSamples + "。次の合図を待ってください。";
+            ScheduleCue();
+            return;
+        }
+
+        Array.Sort(_samples);
+        int median = _samples[CalibrationSamples / 2];
+        _delayMs = median;
+        bool saved = SaveDelay(median);
+        DrawGuides(Guide);
+        StopGame("校正完了。反応の遅延 " + median + " ms を判定に反映します。" +
+            (saved ? "" : " 次回起動用の保存に失敗しました。"), true);
+    }
+
+    static int? LoadDelay(string path)
+    {
+        try
+        {
+            int delay;
+            return int.TryParse(File.ReadAllText(path), out delay) && delay >= MinDelayMs && delay < MaxDelayMs
+                ? (int?)delay : null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    bool SaveDelay(int delay)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_calibrationPath));
+            File.WriteAllText(_calibrationPath, delay.ToString());
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     void PlayDueMusic(long now)

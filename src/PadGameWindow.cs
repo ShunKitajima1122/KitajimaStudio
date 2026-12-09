@@ -12,6 +12,8 @@ abstract class PadGameWindow : Form
     readonly Func<string> _findKeyboard;
     readonly Timer _monitor = new Timer { Interval = 1500 };
     readonly Button _start;
+    Button _activity;
+    bool _padsOpen;
     bool _playing;
 
     protected PadGameWindow(string title, string instructions, Func<string> findKeyboard, Piano piano)
@@ -34,7 +36,7 @@ abstract class PadGameWindow : Form
         Score = AddLabel("", 72, 27);
         Status = AddLabel("「開始」を押してください。", 106, 57);
         _start = AddButton("開始", 200);
-        _start.Click += (sender, args) => StartGame();
+        _start.Click += (sender, args) => StartGame(BeginGame, true);
         AcceptButton = _start;
         Button close = AddButton("閉じる", 312);
         close.DialogResult = DialogResult.Cancel;
@@ -69,23 +71,59 @@ abstract class PadGameWindow : Form
     protected abstract void Advance();
     protected abstract void PressPad(int pad);
 
-    void StartGame()
+    protected void AddActivityButton(string text, Action begin)
     {
-        _playing = true;
-        RunGame(() =>
+        _activity = AddButton(text, 88);
+        _activity.Click += (sender, args) => StartGame(begin, false);
+    }
+
+    protected void PreviewPads(Action draw)
+    {
+        RunSafely(() =>
         {
-            Pads.Open(_findKeyboard(), Handle);
-            Pads.Clear();
-            _start.Enabled = false;
-            _monitor.Start();
-            BeginGame();
+            ConnectPads();
+            draw();
         });
+    }
+
+    void ConnectPads()
+    {
+        if (_padsOpen)
+            return;
+        Pads.Open(_findKeyboard(), Handle);
+        Pads.Clear();
+        _padsOpen = true;
+        _monitor.Start();
+    }
+
+    void StartGame(Action begin, bool mainGame)
+    {
+        RunSafely(() =>
+        {
+            ConnectPads();
+            SetPlaying(true);
+            if (mainGame)
+                _start.Text = "再挑戦";
+            begin();
+        });
+    }
+
+    void SetPlaying(bool playing)
+    {
+        _playing = playing;
+        _start.Enabled = !playing;
+        if (_activity != null)
+            _activity.Enabled = !playing;
     }
 
     void RunGame(Action action)
     {
-        if (!_playing)
-            return;
+        if (_playing)
+            RunSafely(action);
+    }
+
+    void RunSafely(Action action)
+    {
         try
         {
             action();
@@ -96,26 +134,26 @@ abstract class PadGameWindow : Form
         }
     }
 
-    protected void StopGame(string message)
+    protected void StopGame(string message, bool keepPadsOpen = false)
     {
-        ReleaseGame();
+        SetPlaying(false);
+        GameTimer.Stop();
+        Audio.Clear(Piano.PadGameChannel, true);
+        if (!keepPadsOpen)
+            ReleasePads();
         Status.Text = message;
-        _start.Text = "再挑戦";
-        _start.Enabled = true;
     }
 
-    void ReleaseGame()
+    void ReleasePads()
     {
-        _playing = false;
-        GameTimer.Stop();
         _monitor.Stop();
-        Audio.Clear(Piano.PadGameChannel, true);
+        _padsOpen = false;
         Pads.Dispose();
     }
 
     void DeviceDisconnected()
     {
-        StopGame("FLkey との接続が切れました。接続し直して「再挑戦」を押してください。");
+        StopGame("FLkey との接続が切れました。USB を接続し直してください。");
     }
 
     protected override void WndProc(ref Message message)
@@ -129,7 +167,7 @@ abstract class PadGameWindow : Form
                 if (pad >= 0)
                     RunGame(() => PressPad(pad));
                 else if ((packed & 0xFFFF) == 0x03BF && ((packed >> 16) & 0x7F) != FlkeyPads.PadLayout)
-                    StopGame("FLkey のパッドモードが変わりました。「再挑戦」でゲームに戻れます。");
+                    StopGame("FLkey のパッドモードが変わりました。ゲームを開始し直してください。");
             }
             else if (message.Msg == MidiInput.Closed)
                 DeviceDisconnected();
@@ -141,7 +179,8 @@ abstract class PadGameWindow : Form
     {
         if (disposing)
         {
-            ReleaseGame();
+            Audio.Clear(Piano.PadGameChannel, true);
+            ReleasePads();
             GameTimer.Dispose();
             _monitor.Dispose();
         }
