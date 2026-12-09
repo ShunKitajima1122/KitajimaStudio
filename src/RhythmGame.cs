@@ -9,7 +9,8 @@ sealed class RhythmGame : PadGameWindow
     enum Judgment { Pending, Perfect, Great, Good, Miss }
 
     const int Columns = FlkeyPads.Count / 2;
-    const int CountInSteps = 8;
+    const int CountInBeats = 4;
+    const int CountInSteps = CountInBeats * 2;
     const double PerfectWindowMs = 41.67;
     const double GreatWindowMs = 83.33;
     const double GoodWindowMs = 108.3;
@@ -43,7 +44,8 @@ sealed class RhythmGame : PadGameWindow
     bool _cueAudioQueued;
     bool _cueLit;
     bool _cueAccepted;
-    int _musicStep;
+    int _accompanimentStep;
+    int _nextMelodyNote;
     int _nextJudgment;
     readonly int[] _results = new int[(int)Judgment.Miss + 1];
     int _strays;
@@ -76,10 +78,9 @@ sealed class RhythmGame : PadGameWindow
         UpdateScore();
     }
 
-    int StepMs { get { return _song.StepMs; } }
-    int BeatMs { get { return StepMs * 2; } }
-    int IntroMs { get { return CountInSteps * StepMs; } }
-    int TravelMs { get { return (Columns - 1) * StepMs; } }
+    double ColumnMs { get { return _song.BeatMs / 2; } }
+    double IntroMs { get { return CountInBeats * _song.BeatMs; } }
+    double TravelMs { get { return (Columns - 1) * ColumnMs; } }
 
     protected override void SetPlaying(bool playing)
     {
@@ -91,8 +92,8 @@ sealed class RhythmGame : PadGameWindow
     protected override void BeginGame()
     {
         _calibrating = false;
-        _judgments = new Judgment[_song.Melody.Length];
-        _musicStep = _nextJudgment = 0;
+        _judgments = new Judgment[_song.Notes.Length];
+        _accompanimentStep = _nextMelodyNote = _nextJudgment = 0;
         ResetScore();
         Status.Text = "曲に合わせて、右端が光るタイミングを待ってください。";
         _clock.Restart();
@@ -110,7 +111,7 @@ sealed class RhythmGame : PadGameWindow
         double now = _clock.Elapsed.TotalMilliseconds;
         PlayDueMusic(now);
         JudgeExpired(now);
-        if (now >= IntroMs + _song.Melody.Length * BeatMs + StepMs)
+        if (_nextJudgment == _song.Notes.Length && now >= IntroMs + _song.BeatCount * _song.BeatMs + ColumnMs)
         {
             DrawGuides(Guide);
             StopGame("曲が終わりました。" + Environment.NewLine +
@@ -132,12 +133,11 @@ sealed class RhythmGame : PadGameWindow
     void JudgePress(int pad, double now)
     {
         JudgeExpired(now);
-        if (_nextJudgment >= _song.Melody.Length)
+        if (_nextJudgment >= _song.Notes.Length)
             return;
 
-        int beat = _nextJudgment;
-        int center = JudgmentTime(beat);
-        if (_song.Melody[beat] == 0 || now < center - MissWindowMs || _judgments[beat] != Judgment.Pending)
+        int target = FindTarget(pad, now);
+        if (target < 0)
         {
             _strays++;
             Status.Text = "空振り。曲と黄色の合図に合わせて押してください。";
@@ -145,13 +145,44 @@ sealed class RhythmGame : PadGameWindow
         }
         else
         {
-            Judgment result = pad == TargetPad(beat) ? Grade(now, center) : Judgment.Miss;
-            RecordJudgment(beat, result);
+            Judgment result = pad == TargetPad(target) ? Grade(now, JudgmentTime(target)) : Judgment.Miss;
+            RecordJudgment(target, result);
         }
         DrawLights(now);
     }
 
-    static Judgment Grade(double now, int center)
+    int FindTarget(int pad, double now)
+    {
+        int closest = -1;
+        int matchingPad = -1;
+        double closestDistance = double.PositiveInfinity;
+        double matchingDistance = double.PositiveInfinity;
+        for (int note = _nextJudgment; note < _song.Notes.Length; note++)
+        {
+            double center = JudgmentTime(note);
+            if (now < center - MissWindowMs)
+                break;
+            if (_judgments[note] != Judgment.Pending)
+                continue;
+
+            double distance = Math.Abs(now - center);
+            if (distance < closestDistance)
+            {
+                closestDistance = distance;
+                closest = note;
+            }
+            if (pad == TargetPad(note) && distance < matchingDistance)
+            {
+                matchingDistance = distance;
+                matchingPad = note;
+            }
+        }
+
+        // When two windows overlap, prefer the nearest outstanding note on the pressed row.
+        return matchingPad >= 0 ? matchingPad : closest;
+    }
+
+    static Judgment Grade(double now, double center)
     {
         if (WithinWindow(now, center, PerfectWindowMs))
             return Judgment.Perfect;
@@ -162,29 +193,29 @@ sealed class RhythmGame : PadGameWindow
         return Judgment.Miss;
     }
 
-    static bool WithinWindow(double now, int center, double radius)
+    static bool WithinWindow(double now, double center, double radius)
     {
         return now >= center - radius && now <= center + radius;
     }
 
-    int JudgmentTime(int beat)
+    double JudgmentTime(int note)
     {
-        return ArrivalTime(beat) + _delayMs.GetValueOrDefault();
+        return ArrivalTime(note) + _delayMs.GetValueOrDefault();
     }
 
     void JudgeExpired(double now)
     {
-        while (_nextJudgment < _song.Melody.Length && now > JudgmentTime(_nextJudgment) + MissWindowMs)
+        while (_nextJudgment < _song.Notes.Length && now > JudgmentTime(_nextJudgment) + MissWindowMs)
         {
-            if (_song.Melody[_nextJudgment] != 0 && _judgments[_nextJudgment] == Judgment.Pending)
+            if (_judgments[_nextJudgment] == Judgment.Pending)
                 RecordJudgment(_nextJudgment, Judgment.Miss);
             _nextJudgment++;
         }
     }
 
-    void RecordJudgment(int beat, Judgment result)
+    void RecordJudgment(int note, Judgment result)
     {
-        _judgments[beat] = result;
+        _judgments[note] = result;
         _results[(int)result]++;
         Status.Text = result.ToString().ToUpperInvariant();
         UpdateScore();
@@ -200,17 +231,17 @@ sealed class RhythmGame : PadGameWindow
     void UpdateScore()
     {
         int hits = _results[(int)Judgment.Perfect] + _results[(int)Judgment.Great] + _results[(int)Judgment.Good];
-        Score.Text = "ヒット " + hits + " / " + _song.TargetCount + "　｜　MISS " + _results[(int)Judgment.Miss] + "　｜　空振り " + _strays;
+        Score.Text = "ヒット " + hits + " / " + _song.Notes.Length + "　｜　MISS " + _results[(int)Judgment.Miss] + "　｜　空振り " + _strays;
     }
 
-    int ArrivalTime(int beat)
+    double ArrivalTime(int note)
     {
-        return IntroMs + beat * BeatMs;
+        return IntroMs + _song.Notes[note].Tick * _song.BeatMs / RhythmSong.TicksPerBeat;
     }
 
-    int TargetPad(int beat)
+    int TargetPad(int note)
     {
-        return _song.Melody[beat] >= 72 ? Columns - 1 : FlkeyPads.Count - 1;
+        return _song.Notes[note].Pitch >= 72 ? Columns - 1 : FlkeyPads.Count - 1;
     }
 
     void PrepareGuides(Color color)
@@ -229,23 +260,23 @@ sealed class RhythmGame : PadGameWindow
     void DrawLights(double now)
     {
         PrepareGuides(Guide);
-        for (int beat = _nextJudgment; beat < _song.Melody.Length; beat++)
+        for (int note = _nextJudgment; note < _song.Notes.Length; note++)
         {
-            double elapsed = now - ArrivalTime(beat);
+            double elapsed = now - ArrivalTime(note);
             if (elapsed < -TravelMs)
                 break;
-            if (_song.Melody[beat] == 0 || elapsed >= BeatMs)
+            if (elapsed >= _song.BeatMs)
                 continue;
 
-            int endPad = TargetPad(beat);
+            int endPad = TargetPad(note);
             if (elapsed < 0)
             {
-                int columnsLeft = (int)Math.Ceiling(-elapsed / StepMs);
+                int columnsLeft = Math.Min(Columns - 1, (int)Math.Ceiling(-elapsed / ColumnMs));
                 _lights[endPad - columnsLeft] = Traveling;
             }
             else
             {
-                switch (_judgments[beat])
+                switch (_judgments[note])
                 {
                     case Judgment.Pending: _lights[endPad] = Target; break;
                     case Judgment.Miss: _lights[endPad] = Miss; break;
@@ -367,18 +398,40 @@ sealed class RhythmGame : PadGameWindow
         catch (UnauthorizedAccessException) { return false; }
     }
 
+    double AccompanimentTime(int step)
+    {
+        int tick = (step / 2) * RhythmSong.TicksPerBeat + (step % 2) * _song.OffbeatTick;
+        return tick * _song.BeatMs / RhythmSong.TicksPerBeat;
+    }
+
     void PlayDueMusic(double now)
     {
-        while (_musicStep < CountInSteps + _song.Melody.Length * 2 && now + AudioLeadMs >= _musicStep * StepMs)
+        double audioTime = now + AudioLeadMs;
+        int accompanimentLength = CountInSteps + _song.BeatCount * 2;
+        while (_accompanimentStep < accompanimentLength && audioTime >= AccompanimentTime(_accompanimentStep))
         {
-            // If the window was stalled, skip outdated notes instead of playing them together.
-            if (now < (_musicStep + 1) * StepMs - AudioLeadMs)
-                PlayMusicStep(_musicStep - CountInSteps);
-            _musicStep++;
+            // Skip outdated events after a stall instead of playing them together.
+            if (audioTime < AccompanimentTime(_accompanimentStep + 1))
+                PlayAccompaniment(_accompanimentStep - CountInSteps);
+            _accompanimentStep++;
+        }
+
+        while (_nextMelodyNote < _song.Notes.Length && audioTime >= ArrivalTime(_nextMelodyNote))
+        {
+            double arrival = ArrivalTime(_nextMelodyNote);
+            double duration = ColumnMs;
+            if (_nextMelodyNote + 1 < _song.Notes.Length)
+                duration = Math.Min(duration, ArrivalTime(_nextMelodyNote + 1) - arrival);
+            if (audioTime < arrival + duration)
+            {
+                int pitch = _song.Notes[_nextMelodyNote].Pitch;
+                Audio.Note(Piano.PadGameChannel, pitch, 96, (int)Math.Min(180, duration * 0.85));
+            }
+            _nextMelodyNote++;
         }
     }
 
-    void PlayMusicStep(int step)
+    void PlayAccompaniment(int step)
     {
         if (step < 0)
         {
@@ -388,15 +441,10 @@ sealed class RhythmGame : PadGameWindow
         }
 
         int beat = step / 2;
-        RhythmSong.Chord chord = _song.Chords[beat / 4];
+        RhythmSong.Chord chord = _song.Chords[beat / RhythmSong.BeatsPerBar];
         int root = chord.Root;
         if (step % 2 == 0)
-        {
             Audio.Note(Piano.PadGameChannel, root + (beat % 2) * 7, 70, 175);
-            int note = _song.Melody[beat];
-            if (note != 0)
-                Audio.Note(Piano.PadGameChannel, note, 96, 180);
-        }
         else
         {
             Audio.Note(Piano.PadGameChannel, root + 12 + chord.Third, 55, 145);
