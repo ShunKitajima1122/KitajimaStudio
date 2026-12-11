@@ -17,6 +17,7 @@ sealed class FlkeyPads : IDisposable
     IntPtr _output;
     string _keyboard;
     bool _inDawMode;
+    bool _drivesPadLeds;
 
     public bool OwnsInput(IntPtr handle)
     {
@@ -27,10 +28,15 @@ sealed class FlkeyPads : IDisposable
     {
         if ((packed & 0xF0) != 0x90 || ((packed >> 16) & 0x7F) == 0)
             return -1;
-        return Array.IndexOf(ChannelRackNotes, (byte)((packed >> 8) & 0x7F));
+        return ChannelRackPadIndex((packed >> 8) & 0x7F);
     }
 
-    public void Open(string keyboard, IntPtr window)
+    public static int ChannelRackPadIndex(int note)
+    {
+        return Array.IndexOf(ChannelRackNotes, (byte)note);
+    }
+
+    public void Open(string keyboard, IntPtr window, bool monitorControls = false)
     {
         if (keyboard == null)
             throw new InvalidOperationException("FLkey 37 を USB で接続してから開始してください。");
@@ -40,14 +46,28 @@ sealed class FlkeyPads : IDisposable
         if (input < 0 || output < 0)
             throw new InvalidOperationException("FLkey の DAW 用 MIDI ポートが見つかりません。USB 接続を確認してください。");
 
-        Check(MidiInput.Open((uint)input, window, out _input));
-        IntPtr opened;
-        Check(midiOutOpen(out opened, (uint)output, IntPtr.Zero, IntPtr.Zero, 0));
-        _output = opened;
-        _keyboard = keyboard;
-        SendShort(0x9F, 0x0C, 0x7F); // Enter DAW mode.
-        _inDawMode = true;
-        SendShort(0xBF, 0x03, PadLayout);
+        _drivesPadLeds = !monitorControls;
+        try
+        {
+            Check(MidiInput.Open((uint)input, window, out _input));
+            IntPtr opened;
+            Check(midiOutOpen(out opened, (uint)output, IntPtr.Zero, IntPtr.Zero, 0));
+            _output = opened;
+            _keyboard = keyboard;
+            SendShort(0x9F, 0x0C, 0x7F); // Enter DAW mode.
+            _inDawMode = true;
+            SendShort(0xBF, 0x03, PadLayout);
+            if (monitorControls)
+            {
+                SendShort(0xBF, 0x09, 0x04); // Channel Volume pot mode.
+                SendShort(0xBF, 0x2E, 0x00); // Request the current Scale mode state.
+            }
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     public bool IsPresent()
@@ -231,13 +251,16 @@ sealed class FlkeyPads : IDisposable
         {
             if (_inDawMode)
             {
-                try
+                if (_drivesPadLeds)
                 {
-                    Clear();
-                }
-                catch (InvalidOperationException)
-                {
-                    // A detached device cannot accept an LED update.
+                    try
+                    {
+                        Clear();
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // A detached device cannot accept an LED update.
+                    }
                 }
                 midiOutShortMsg(_output, 0x0C9F); // Exit DAW mode.
             }

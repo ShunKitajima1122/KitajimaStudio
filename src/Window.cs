@@ -45,6 +45,8 @@ sealed class PianoWindow : Form
     readonly Piano _piano;
     readonly Keyboard _keys = new Keyboard();
     readonly FlkeyPanel _flkeyPanel;
+    readonly FlkeyPads _daw = new FlkeyPads();
+    bool _gameOpen;
     readonly Label _device = new Label();
     readonly Label _activity = new Label();
     readonly Label _range = new Label();
@@ -143,6 +145,8 @@ sealed class PianoWindow : Form
                 ShowStatus(_piano.Error, false);
             else if (_midi == IntPtr.Zero || FindPort().Name != _port)
                 Connect(false);
+            else
+                ConnectPanel();
         };
         Shown += (sender, args) =>
         {
@@ -194,15 +198,28 @@ sealed class PianoWindow : Form
         }
 
         Func<string> findKeyboard = () => _port ?? FindPort().Name;
-        if (choice == DialogResult.OK)
+        if (choice != DialogResult.OK && choice != DialogResult.Yes)
+            return;
+
+        _gameOpen = true;
+        DisconnectPanel();
+        try
         {
-            using (PadGame dialog = new PadGame(findKeyboard, _piano))
-                dialog.ShowDialog(this);
+            if (choice == DialogResult.OK)
+            {
+                using (PadGame dialog = new PadGame(findKeyboard, _piano))
+                    dialog.ShowDialog(this);
+            }
+            else
+            {
+                using (RhythmGame dialog = new RhythmGame(findKeyboard, _piano))
+                    dialog.ShowDialog(this);
+            }
         }
-        else if (choice == DialogResult.Yes)
+        finally
         {
-            using (RhythmGame dialog = new RhythmGame(findKeyboard, _piano))
-                dialog.ShowDialog(this);
+            _gameOpen = false;
+            ConnectPanel();
         }
     }
 
@@ -299,10 +316,36 @@ sealed class PianoWindow : Form
         _midi = handle;
         _port = port.Name;
         ShowStatus("接続済み  ·  " + _port, true);
+        ConnectPanel();
+    }
+
+    void ConnectPanel()
+    {
+        if (_gameOpen || _port == null || _daw.IsPresent())
+            return;
+
+        DisconnectPanel();
+        try
+        {
+            _daw.Open(_port, Handle, true);
+            _flkeyPanel.SetDawConnected(true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The piano MIDI endpoint stays usable while the DAW endpoint is busy or missing.
+        }
+    }
+
+    void DisconnectPanel()
+    {
+        _daw.Dispose();
+        _flkeyPanel.SetDawConnected(false);
     }
 
     void Disconnect()
     {
+        DisconnectPanel();
+        _flkeyPanel.ResetWheels();
         IntPtr handle = _midi;
         _midi = IntPtr.Zero;
         _port = null;
@@ -311,7 +354,14 @@ sealed class PianoWindow : Form
 
     protected override void WndProc(ref Message message)
     {
-        if (_midi != IntPtr.Zero && message.WParam == _midi)
+        if (_daw != null && _daw.OwnsInput(message.WParam))
+        {
+            if (message.Msg == MidiInput.Data || message.Msg == MidiInput.MoreData)
+                _flkeyPanel.ReceiveDaw(unchecked((int)message.LParam.ToInt64()));
+            else if (message.Msg == MidiInput.Closed)
+                DisconnectPanel();
+        }
+        else if (_midi != IntPtr.Zero && message.WParam == _midi)
         {
             // MM_MIM_DATA and MM_MIM_MOREDATA both carry a packed MIDI message.
             if (message.Msg == MidiInput.Data || message.Msg == MidiInput.MoreData)
@@ -320,6 +370,8 @@ sealed class PianoWindow : Form
             {
                 _midi = IntPtr.Zero;
                 _port = null;
+                DisconnectPanel();
+                _flkeyPanel.ResetWheels();
                 Clear();
                 ShowStatus("FLkeyを再接続しています…", false);
             }
@@ -329,6 +381,7 @@ sealed class PianoWindow : Form
 
     void Receive(int packed)
     {
+        _flkeyPanel.ReceiveMidi(packed);
         int kind = packed & 0xF0;
         int channel = packed & 0x0F;
         int key = (packed >> 8) & 0x7F;
