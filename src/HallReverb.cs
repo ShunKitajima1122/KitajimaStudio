@@ -2,7 +2,6 @@
 
 sealed class HallReverb
 {
-    const double DecaySeconds = 3.4;
     static readonly int[] DelaySamples =
     {
         1103, 1237, 1399, 1543, 1697, 1871, 2029, 2203,
@@ -26,17 +25,20 @@ sealed class HallReverb
     readonly double[] _send;
     readonly double[] _out = new double[DelaySamples.Length];
     readonly int _tailLength;
+    readonly double _outputDamping;
     int _tailFrames, _predelayIndex;
     bool _fed;
     double _inputLow, _leftLow, _rightLow;
 
-    public HallReverb(int sampleRate, int blockSize)
+    public HallReverb(int sampleRate, int blockSize, double roomScale = 1,
+        double decaySeconds = 3.4, double damping = .43, int predelayMs = 18)
     {
         _send = new double[blockSize];
-        _predelay = new double[sampleRate * 18 / 1000];
-        _tailLength = sampleRate * 6;
+        _predelay = new double[sampleRate * predelayMs / 1000];
+        _tailLength = (int)(sampleRate * (decaySeconds + 2.6));
+        _outputDamping = damping + .09;
         for (int i = 0; i < _lines.Length; i++)
-            _lines[i] = new FeedbackLine(DelaySamples[i], sampleRate);
+            _lines[i] = new FeedbackLine((int)(DelaySamples[i] * roomScale), sampleRate, decaySeconds, damping);
     }
 
     public void Send(int frame, double signal)
@@ -77,8 +79,8 @@ sealed class HallReverb
             for (int i = 0; i < _lines.Length; i++)
                 _lines[i].Write((i % 2 == 0 ? input : -input) + reflected - _out[i]);
 
-            _leftLow += .52 * (leftReflection - _leftLow);
-            _rightLow += .52 * (rightReflection - _rightLow);
+            _leftLow += _outputDamping * (leftReflection - _leftLow);
+            _rightLow += _outputDamping * (rightReflection - _rightLow);
             left[frame] += .16 * _leftLow;
             right[frame] += .16 * _rightLow;
         }
@@ -106,19 +108,20 @@ sealed class HallReverb
     sealed class FeedbackLine
     {
         readonly double[] _delay;
-        readonly double _gain;
+        readonly double _gain, _damping;
         int _index;
         double _low;
 
-        public FeedbackLine(int length, int sampleRate)
+        public FeedbackLine(int length, int sampleRate, double decaySeconds, double damping)
         {
             _delay = new double[length];
-            _gain = Math.Pow(.001, length / (DecaySeconds * sampleRate));
+            _gain = Math.Pow(.001, length / (decaySeconds * sampleRate));
+            _damping = damping;
         }
 
         public double Read()
         {
-            _low += .43 * (_delay[_index] - _low);
+            _low += _damping * (_delay[_index] - _low);
             return _low;
         }
 

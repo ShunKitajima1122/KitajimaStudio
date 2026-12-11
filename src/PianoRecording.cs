@@ -19,6 +19,7 @@ sealed class PianoRecording : IDisposable
     readonly bool[] _sustain = new bool[Piano.LiveChannelCount];
     readonly int[] _pitch = new int[Piano.LiveChannelCount];
     readonly int[] _reverb = new int[Piano.LiveChannelCount];
+    readonly EffectKind[] _effects = new EffectKind[Piano.LiveChannelCount];
     readonly Dictionary<int, RecordedEvent> _liveHeld = new Dictionary<int, RecordedEvent>();
     readonly Dictionary<int, bool[]> _playbackHeld = new Dictionary<int, bool[]>();
     readonly int[] _heldCounts = new int[128];
@@ -94,7 +95,7 @@ sealed class PianoRecording : IDisposable
             Take.Retempo(tempo);
     }
 
-    public void Record(int tempo, bool[] sustain, int[] pitch, int[] reverb)
+    public void Record(int tempo, bool[] sustain, int[] pitch, int[] reverb, EffectKind effect = EffectKind.Hall)
     {
         if (State == RecordingState.Recording)
         {
@@ -109,7 +110,7 @@ sealed class PianoRecording : IDisposable
         {
             Stop();
             _normalTake = new RecordingTake(false, tempo);
-            BeginCapture(sustain, pitch, reverb);
+            BeginCapture(sustain, pitch, reverb, effect);
             SeedControls(_normalTake.Events, 0, 0);
             _clock.Restart();
             SetState(RecordingState.Recording);
@@ -122,7 +123,7 @@ sealed class PianoRecording : IDisposable
         long now = _clock.Elapsed.Ticks;
         if (alreadyPlaying)
             Advance(now);
-        BeginCapture(sustain, pitch, reverb);
+        BeginCapture(sustain, pitch, reverb, effect);
         BeginLayer(alreadyPlaying ? now - _cycleStart : 0);
         if (alreadyPlaying)
             SetState(RecordingState.Recording);
@@ -130,11 +131,13 @@ sealed class PianoRecording : IDisposable
             StartPlayer(RecordingState.Recording);
     }
 
-    void BeginCapture(bool[] sustain, int[] pitch, int[] reverb)
+    void BeginCapture(bool[] sustain, int[] pitch, int[] reverb, EffectKind effect)
     {
         Array.Copy(sustain, _sustain, sustain.Length);
         Array.Copy(pitch, _pitch, pitch.Length);
         Array.Copy(reverb, _reverb, reverb.Length);
+        for (int channel = 0; channel < _effects.Length; channel++)
+            _effects[channel] = effect;
         _liveHeld.Clear();
     }
 
@@ -157,6 +160,8 @@ sealed class PianoRecording : IDisposable
                 destination.Add(new RecordedEvent(position, RecordedInput.Sustain, lane, 0, 1));
             if (_pitch[channel] != 0)
                 destination.Add(new RecordedEvent(position, RecordedInput.PitchBend, lane, 0, _pitch[channel]));
+            if (_effects[channel] != EffectKind.Hall)
+                destination.Add(new RecordedEvent(position, RecordedInput.Effect, lane, 0, (int)_effects[channel]));
             if (_reverb[channel] != 0)
                 destination.Add(new RecordedEvent(position, RecordedInput.Reverb, lane, 0, _reverb[channel]));
         }
@@ -168,7 +173,7 @@ sealed class PianoRecording : IDisposable
             return;
 
         long now = _clock.Elapsed.Ticks;
-        bool noteOn = kind == RecordedInput.Note && value > 0;
+        bool noteOn = (kind == RecordedInput.Note || kind == RecordedInput.Drum) && value > 0;
         if (!LoopMode)
         {
             _normalTake.Events.Add(new RecordedEvent(now, kind, channel, note, value, instrument));
@@ -202,6 +207,9 @@ sealed class PianoRecording : IDisposable
                 break;
             case RecordedInput.Reverb:
                 _reverb[channel] = value;
+                break;
+            case RecordedInput.Effect:
+                _effects[channel] = (EffectKind)value;
                 break;
             case RecordedInput.Silence:
             case RecordedInput.ReleaseAll:
@@ -364,7 +372,13 @@ sealed class PianoRecording : IDisposable
                 _piano.PitchBend(channel, input.Value);
                 break;
             case RecordedInput.Reverb:
-                _piano.Reverb(channel, input.Value);
+                _piano.SetEffectAmount(channel, input.Value);
+                break;
+            case RecordedInput.Effect:
+                _piano.SelectEffect(channel, (EffectKind)input.Value);
+                break;
+            case RecordedInput.Drum:
+                _piano.Drum(channel, input.Note, input.Value);
                 break;
             default:
                 _piano.Clear(channel, input.Kind == RecordedInput.Silence);

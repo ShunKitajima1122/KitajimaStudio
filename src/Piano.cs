@@ -57,7 +57,7 @@ sealed class PianoSample
         throw new InvalidDataException("ピアノ音源に " + name + " が見つかりません。");
     }
 
-    public static PianoSample[][] Load(InstrumentPreset[] presets)
+    public static PianoSample[][] Load(InstrumentPreset[] presets, out PianoSample[] drums)
     {
         string path = Path.Combine(Environment.SystemDirectory, "drivers", "gm.dls");
         byte[] bytes = File.ReadAllBytes(path);
@@ -68,16 +68,17 @@ sealed class PianoSample
         int firstCue = table.Start + BitConverter.ToInt32(bytes, table.Start);
 
         PianoSample[][] samples = new PianoSample[presets.Length][];
+        drums = null;
         foreach (Chunk instrument in Chunks(bytes, instruments.Start, instruments.End))
         {
             if (instrument.Name != "ins ")
                 continue;
             int header = Find(bytes, instrument, "insh").Start;
-            if (BitConverter.ToUInt32(bytes, header + 4) != 0)
-                continue;
+            uint bank = BitConverter.ToUInt32(bytes, header + 4);
             uint program = BitConverter.ToUInt32(bytes, header + 8);
-            int index = Array.FindIndex(presets, preset => preset.Program == program);
-            if (index < 0)
+            bool standardDrums = bank == 0x80000000 && program == 0;
+            int index = bank == 0 ? Array.FindIndex(presets, preset => preset.Program == program) : -1;
+            if (index < 0 && !standardDrums)
                 continue;
 
             PianoSample[] keys = new PianoSample[128];
@@ -123,11 +124,16 @@ sealed class PianoSample
                 for (int note = low; note <= Math.Min(high, 127); note++)
                     keys[note] = sample;
             }
-            if (Array.Exists(keys, sample => sample == null))
-                throw new InvalidDataException(presets[index].Name + "の音源に一部の音域がありません。");
-            samples[index] = keys;
+            if (standardDrums)
+                drums = keys;
+            else
+            {
+                if (Array.Exists(keys, sample => sample == null))
+                    throw new InvalidDataException(presets[index].Name + "の音源に一部の音域がありません。");
+                samples[index] = keys;
+            }
         }
-        if (Array.Exists(samples, instrument => instrument == null))
+        if (drums == null || Array.Exists(samples, instrument => instrument == null))
             throw new InvalidDataException("WindowsのGM音源に必要な楽器が見つかりません。");
         return samples;
     }
@@ -165,10 +171,27 @@ sealed class Piano : IDisposable
         new InstrumentPreset(40, "ヴァイオリン", "Violin"),
         new InstrumentPreset(48, "ストリングス", "Strings"),
         new InstrumentPreset(56, "トランペット", "Trumpet"),
-        new InstrumentPreset(73, "フルート", "Flute")
+        new InstrumentPreset(73, "フルート", "Flute"),
+        new InstrumentPreset(7, "クラビネット", "Clavi"),
+        new InstrumentPreset(8, "チェレスタ", "Celesta"),
+        new InstrumentPreset(10, "オルゴール", "M.Box"),
+        new InstrumentPreset(14, "チューブラーベル", "Bells"),
+        new InstrumentPreset(21, "アコーディオン", "Accordn"),
+        new InstrumentPreset(22, "ハーモニカ", "Harm."),
+        new InstrumentPreset(26, "ジャズギター", "Jazz Gtr"),
+        new InstrumentPreset(30, "ディストーションギター", "Dist Gtr"),
+        new InstrumentPreset(35, "フレットレスベース", "Fretless"),
+        new InstrumentPreset(38, "シンセベース", "Syn Bass"),
+        new InstrumentPreset(42, "チェロ", "Cello"),
+        new InstrumentPreset(46, "ハープ", "Harp"),
+        new InstrumentPreset(52, "合唱", "Choir"),
+        new InstrumentPreset(57, "トロンボーン", "Trombone"),
+        new InstrumentPreset(65, "アルトサックス", "Alto Sax"),
+        new InstrumentPreset(71, "クラリネット", "Clarinet")
     };
 
-    readonly PianoSample[][] _keys = PianoSample.Load(Instruments);
+    readonly PianoSample[][] _keys;
+    readonly PianoSample[] _drums;
     readonly object _gate = new object();
     readonly List<Voice> _voices = new List<Voice>(64);
     public const int ScreenChannel = 16; // MIDI uses channels 0–15.
@@ -176,8 +199,8 @@ sealed class Piano : IDisposable
     public const int PadGameChannel = LiveChannelCount;
     public const int PlaybackChannelStart = PadGameChannel + 1;
     readonly Dictionary<int, ChannelSettings> _channels = new Dictionary<int, ChannelSettings>();
-    readonly HallReverb _liveReverb = new HallReverb(Rate, Frames);
-    readonly HallReverb _playbackReverb = new HallReverb(Rate, Frames);
+    readonly PerformanceEffects _liveEffects = new PerformanceEffects(Rate, Frames);
+    readonly PerformanceEffects _playbackEffects = new PerformanceEffects(Rate, Frames);
     readonly ManualResetEvent _ready = new ManualResetEvent(false);
     readonly IntPtr[] _headers = new IntPtr[BufferCount];
     readonly IntPtr[] _data = new IntPtr[BufferCount];
@@ -203,7 +226,8 @@ sealed class Piano : IDisposable
     {
         public bool Sustain;
         public double PitchBend;
-        public double Reverb;
+        public double EffectLevel;
+        public EffectKind Effect;
     }
 
     sealed class Voice
@@ -212,6 +236,7 @@ sealed class Piano : IDisposable
         public ChannelSettings Settings;
         public int Channel, Note;
         public bool Held = true;
+        public bool Drum;
         public double Position, Step, Level;
         public int Age, HeldFrames;
         public double Release = 1;
@@ -219,6 +244,7 @@ sealed class Piano : IDisposable
 
     public Piano()
     {
+        _keys = PianoSample.Load(Instruments, out _drums);
         try
         {
             WaveFormat format = new WaveFormat
@@ -267,7 +293,7 @@ sealed class Piano : IDisposable
             GetChannel(channel).PitchBend = Math.Pow(2, semitones / 12) - 1;
     }
 
-    public static int ReverbPercent(int value)
+    public static int EffectPercent(int value)
     {
         const int middle = 64;
         const int top = 127;
@@ -275,10 +301,16 @@ sealed class Piano : IDisposable
             100 + ((value - middle) * 100 + (top - middle) / 2) / (top - middle);
     }
 
-    public void Reverb(int channel, int value)
+    public void SetEffectAmount(int channel, int value)
     {
         lock (_gate)
-            GetChannel(channel).Reverb = .82 * ReverbPercent(value) / 100;
+            GetChannel(channel).EffectLevel = .82 * EffectPercent(value) / 100;
+    }
+
+    public void SelectEffect(int channel, EffectKind effect)
+    {
+        lock (_gate)
+            GetChannel(channel).Effect = effect;
     }
 
     ChannelSettings GetChannel(int channel)
@@ -316,17 +348,24 @@ sealed class Piano : IDisposable
         PlaySample(channel, note, velocity, holdMilliseconds, velocity == 0 ? null : _keys[instrument][note]);
     }
 
+    public void Drum(int channel, int note, int velocity)
+    {
+        PianoSample sample = _drums[note];
+        if (sample != null && velocity > 0)
+            PlaySample(channel, note, velocity, 0, sample, drum: true);
+    }
+
     public void PlayCountInKick(int velocity)
     {
         PlaySample(PadGameChannel, CountInKickNote, velocity, 0, CountInKick);
     }
 
-    void PlaySample(int channel, int note, int velocity, int holdMilliseconds, PianoSample sample)
+    void PlaySample(int channel, int note, int velocity, int holdMilliseconds, PianoSample sample, bool drum = false)
     {
         lock (_gate)
         {
             foreach (Voice voice in _voices)
-                if (voice.Channel == channel && voice.Note == note)
+                if (!drum && !voice.Drum && voice.Channel == channel && voice.Note == note)
                     voice.Held = false;
             if (velocity == 0)
                 return;
@@ -334,9 +373,9 @@ sealed class Piano : IDisposable
                 _voices.RemoveAt(0);
             _voices.Add(new Voice
             {
-                Sample = sample, Channel = channel, Note = note, Settings = GetChannel(channel),
+                Sample = sample, Channel = channel, Note = note, Settings = GetChannel(channel), Drum = drum,
                 HeldFrames = holdMilliseconds == 0 ? int.MaxValue : Rate * holdMilliseconds / 1000,
-                Step = sample.Rate / (double)Rate * Math.Pow(2, (note - sample.Root + sample.Fine / 100.0) / 12),
+                Step = sample.Rate / (double)Rate * (drum ? 1 : Math.Pow(2, (note - sample.Root + sample.Fine / 100.0) / 12)),
                 Level = .62 * Math.Pow(velocity / 127.0, 1.4)
             });
         }
@@ -408,8 +447,8 @@ sealed class Piano : IDisposable
                 foreach (ChannelSettings settings in _channels.Values)
                     settings.Sustain = false;
                 _channels.Clear();
-                _liveReverb.Clear();
-                _playbackReverb.Clear();
+                _liveEffects.Clear();
+                _playbackEffects.Clear();
             }
             else if (immediate)
                 GetChannel(channel).Sustain = false;
@@ -423,7 +462,7 @@ sealed class Piano : IDisposable
             if (immediate)
             {
                 _voices.RemoveAll(voice => voice.Channel >= PlaybackChannelStart);
-                _playbackReverb.Clear();
+                _playbackEffects.Clear();
             }
             else
                 foreach (Voice voice in _voices)
@@ -458,11 +497,13 @@ sealed class Piano : IDisposable
                 Voice voice = _voices[v];
                 PianoSample sample = voice.Sample;
                 int releaseFrame = Frames;
-                if (!voice.Settings.Sustain)
+                if (!voice.Drum && !voice.Settings.Sustain)
                     releaseFrame = voice.Held ? Math.Max(0, voice.HeldFrames - voice.Age) : 0;
-                double step = voice.Step * (1 + voice.Settings.PitchBend);
-                double wet = voice.Settings.Reverb;
-                HallReverb reverb = voice.Channel >= PlaybackChannelStart ? _playbackReverb : _liveReverb;
+                double step = voice.Step * (voice.Drum ? 1 : 1 + voice.Settings.PitchBend);
+                double wet = voice.Settings.EffectLevel;
+                EffectKind effect = voice.Settings.Effect;
+                PerformanceEffects effects = voice.Channel >= PlaybackChannelStart ? _playbackEffects : _liveEffects;
+                int loopEnd = voice.Drum ? 0 : sample.LoopEnd;
                 double naturalDecay = Math.Exp(-(0.4 + voice.Note * voice.Note * .00018) / Rate);
                 for (int frame = 0; frame < Frames; frame++)
                 {
@@ -472,26 +513,26 @@ sealed class Piano : IDisposable
                         _voices.RemoveAt(v);
                         break;
                     }
-                    int next = index + 1 == sample.LoopEnd ? sample.LoopStart : index + 1;
+                    int next = index + 1 == loopEnd ? sample.LoopStart : index + 1;
                     double fraction = voice.Position - index;
                     double wave = sample.Data[index] + (sample.Data[next] - sample.Data[index]) * fraction;
-                    double attack = Math.Min(1, voice.Age++ / 66.0);
+                    double attack = Math.Min(1, voice.Age++ / (voice.Drum ? 12.0 : 66.0));
                     double signal = wave * attack * voice.Level * voice.Release;
                     _mix[frame] += signal;
                     if (wet > 0)
-                        reverb.Send(frame, signal * wet);
+                        effects.Send(effect, frame, signal * wet);
                     voice.Position += step;
-                    if (sample.LoopEnd > 0 && voice.Position >= sample.LoopEnd)
+                    if (loopEnd > 0 && voice.Position >= loopEnd)
                         voice.Position = sample.LoopStart +
-                            (voice.Position - sample.LoopEnd) % (sample.LoopEnd - sample.LoopStart);
+                            (voice.Position - loopEnd) % (loopEnd - sample.LoopStart);
                     if (frame >= releaseFrame)
                         voice.Release *= ReleaseStep;
                     voice.Level *= naturalDecay;
                 }
             }
             Array.Copy(_mix, _rightMix, Frames);
-            _liveReverb.MixInto(_mix, _rightMix);
-            _playbackReverb.MixInto(_mix, _rightMix);
+            _liveEffects.MixInto(_mix, _rightMix);
+            _playbackEffects.MixInto(_mix, _rightMix);
         }
         int peak = 0;
         for (int frame = 0; frame < Frames; frame++)

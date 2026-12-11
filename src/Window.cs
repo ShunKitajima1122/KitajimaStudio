@@ -67,6 +67,7 @@ sealed class PianoWindow : Form
     readonly int[] _pitchBend = new int[16];
     readonly int[] _reverb = new int[Piano.LiveChannelCount];
     int _instrument;
+    EffectKind _effect;
     int _keyboardChannel;
     bool _metronome;
     readonly string _verifyPath;
@@ -140,6 +141,8 @@ sealed class PianoWindow : Form
             _piano.SetTempo(tempo);
         };
         _flkeyPanel.InstrumentSelected += instrument => _instrument = instrument;
+        _flkeyPanel.EffectSelected += SelectEffect;
+        _flkeyPanel.DrumPressed += PlayDrum;
         _recording.StateChanged += UpdateRecordingState;
         _recording.KeyChanged += (note, pressed) =>
         {
@@ -328,7 +331,7 @@ sealed class PianoWindow : Form
         switch (button)
         {
             case TransportButton.Record:
-                _recording.Record(_flkeyPanel.Tempo, _sustain, _pitchBend, _reverb);
+                _recording.Record(_flkeyPanel.Tempo, _sustain, _pitchBend, _reverb, _effect);
                 break;
             case TransportButton.Play:
                 _recording.Play();
@@ -575,7 +578,7 @@ sealed class PianoWindow : Form
             if (velocity > 0)
             {
                 _keyboardChannel = channel;
-                SetReverb(channel, _reverb[Piano.ScreenChannel]);
+                SetEffectAmount(channel, _reverb[Piano.ScreenChannel]);
             }
             _piano.Note(channel, key, velocity, instrument: _instrument);
             _recording.Capture(RecordedInput.Note, channel, key, velocity, _instrument);
@@ -641,19 +644,42 @@ sealed class PianoWindow : Form
         _recording.Capture(RecordedInput.PitchBend, channel, value: offset);
     }
 
+    void SelectEffect(EffectKind effect)
+    {
+        if (_effect == effect)
+            return;
+        _effect = effect;
+        SetLiveEffect();
+    }
+
+    void SetLiveEffect()
+    {
+        for (int channel = 0; channel < Piano.LiveChannelCount; channel++)
+        {
+            _piano.SelectEffect(channel, _effect);
+            _recording.Capture(RecordedInput.Effect, channel, value: (int)_effect);
+        }
+    }
+
+    void PlayDrum(int note, int velocity)
+    {
+        _piano.Drum(Piano.ScreenChannel, note, velocity);
+        _recording.Capture(RecordedInput.Drum, Piano.ScreenChannel, note, velocity);
+    }
+
     void ApplyModulation(int channel, int value)
     {
-        SetReverb(channel, value);
-        SetReverb(Piano.ScreenChannel, value);
+        SetEffectAmount(channel, value);
+        SetEffectAmount(Piano.ScreenChannel, value);
         _flkeyPanel.ShowModulation(value);
     }
 
-    void SetReverb(int channel, int value)
+    void SetEffectAmount(int channel, int value)
     {
         if (_reverb[channel] == value)
             return;
         _reverb[channel] = value;
-        _piano.Reverb(channel, value);
+        _piano.SetEffectAmount(channel, value);
         _recording.Capture(RecordedInput.Reverb, channel, value: value);
     }
 
@@ -721,6 +747,7 @@ sealed class PianoWindow : Form
     {
         _recording.Stop();
         _piano.Clear(-1, true);
+        SetLiveEffect();
         Array.Clear(_held, 0, _held.Length);
         Array.Clear(_sustain, 0, _sustain.Length);
         Array.Clear(_pitchBend, 0, _pitchBend.Length);

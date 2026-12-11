@@ -10,7 +10,9 @@ enum RecordedInput : byte
     PitchBend,
     ReleaseAll,
     Silence,
-    Reverb = 5 // KST1 stores the Modulation value with this event number.
+    Reverb = 5, // KST1 stores the Modulation value with this event number.
+    Effect = 6,
+    Drum = 7
 }
 
 struct RecordedEvent
@@ -128,7 +130,7 @@ sealed class RecordingTake
                     !IsValidValue(input))
                     throw new InvalidDataException("録音ファイルに不正なMIDIイベントがあります。");
                 take.Events.Add(input);
-                take.HasNotes |= input.Kind == RecordedInput.Note && input.Value > 0;
+                take.HasNotes |= (input.Kind == RecordedInput.Note || input.Kind == RecordedInput.Drum) && input.Value > 0;
                 last = input.Time;
             }
             return take;
@@ -144,6 +146,10 @@ sealed class RecordingTake
                 return input.Value >= 0 && input.Value <= 127;
             case RecordedInput.Sustain:
                 return input.Value == 0 || input.Value == 1;
+            case RecordedInput.Effect:
+                return input.Value >= (int)EffectKind.Hall && input.Value <= (int)EffectKind.Off;
+            case RecordedInput.Drum:
+                return input.Note >= 35 && input.Note <= 81 && input.Value > 0 && input.Value <= 127;
             case RecordedInput.PitchBend:
                 return input.Value >= -Piano.PitchCenter && input.Value < Piano.PitchCenter;
             case RecordedInput.ReleaseAll:
@@ -157,8 +163,16 @@ sealed class RecordingTake
     public void ExportMidi(string path)
     {
         SortedDictionary<int, List<RecordedEvent>> lanes = new SortedDictionary<int, List<RecordedEvent>>();
+        List<RecordedEvent> drums = new List<RecordedEvent>();
         foreach (RecordedEvent input in Events)
         {
+            if (input.Kind == RecordedInput.Effect)
+                continue;
+            if (input.Kind == RecordedInput.Drum)
+            {
+                drums.Add(input);
+                continue;
+            }
             List<RecordedEvent> lane;
             if (!lanes.TryGetValue(input.Lane, out lane))
             {
@@ -180,7 +194,7 @@ sealed class RecordingTake
             WriteTag(writer, "MThd");
             WriteBigEndian(writer, 6, 4);
             WriteBigEndian(writer, 1, 2);
-            WriteBigEndian(writer, tracks.Count + 1, 2);
+            WriteBigEndian(writer, tracks.Count + (drums.Count > 0 ? 2 : 1), 2);
             WriteBigEndian(writer, PulsesPerBeat, 2);
             int microsPerBeat = (int)Math.Round(60000000.0 / Tempo);
             WriteTrack(writer, track =>
@@ -199,7 +213,52 @@ sealed class RecordingTake
                 List<RecordedEvent> lane = tracks[i];
                 WriteTrack(writer, track => WriteLane(track, lane, channel, port, microsPerBeat));
             }
+            if (drums.Count > 0)
+                WriteTrack(writer, track => WriteDrums(track, drums, microsPerBeat));
         });
+    }
+
+    sealed class DrumMessage
+    {
+        public long At;
+        public int Note, Velocity, Order;
+
+        public DrumMessage(long at, int note, int velocity, int order)
+        {
+            At = at;
+            Note = note;
+            Velocity = velocity;
+            Order = order;
+        }
+    }
+
+    void WriteDrums(BinaryWriter writer, List<RecordedEvent> drums, int microsPerBeat)
+    {
+        const int drumChannel = 9;
+        long end = ToMidiTicks(Duration, microsPerBeat);
+        List<DrumMessage> messages = new List<DrumMessage>(2 * drums.Count);
+        DrumMessage[] releases = new DrumMessage[128];
+        foreach (RecordedEvent hit in drums)
+        {
+            long at = ToMidiTicks(hit.Time, microsPerBeat);
+            DrumMessage previous = releases[hit.Note];
+            if (previous != null && previous.At > at)
+                previous.At = at;
+            messages.Add(new DrumMessage(at, hit.Note, hit.Value, messages.Count));
+            DrumMessage release = new DrumMessage(Math.Min(end, at + PulsesPerBeat / 4), hit.Note, 0, messages.Count);
+            releases[hit.Note] = release;
+            messages.Add(release);
+        }
+        messages.Sort((a, b) => a.At == b.At ? a.Order.CompareTo(b.Order) : a.At.CompareTo(b.At));
+
+        long position = 0;
+        foreach (DrumMessage message in messages)
+        {
+            WriteVariable(writer, message.At - position);
+            WriteMessage(writer, (message.Velocity > 0 ? 0x90 : 0x80) | drumChannel, message.Note, message.Velocity);
+            position = message.At;
+        }
+        EndTrack(writer, end - position);
     }
 
     void WriteLane(BinaryWriter writer, List<RecordedEvent> lane, int channel, int port, int microsPerBeat)
