@@ -5,6 +5,19 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
+sealed class InstrumentPreset
+{
+    public readonly int Program;
+    public readonly string Name, PadLabel;
+
+    public InstrumentPreset(int program, string name, string padLabel)
+    {
+        Program = program;
+        Name = name;
+        PadLabel = padLabel;
+    }
+}
+
 sealed class PianoSample
 {
     public short[] Data;
@@ -44,7 +57,7 @@ sealed class PianoSample
         throw new InvalidDataException("ピアノ音源に " + name + " が見つかりません。");
     }
 
-    public static PianoSample[] Load()
+    public static PianoSample[][] Load(InstrumentPreset[] presets)
     {
         string path = Path.Combine(Environment.SystemDirectory, "drivers", "gm.dls");
         byte[] bytes = File.ReadAllBytes(path);
@@ -54,13 +67,17 @@ sealed class PianoSample
         Chunk table = Find(bytes, root, "ptbl");
         int firstCue = table.Start + BitConverter.ToInt32(bytes, table.Start);
 
+        PianoSample[][] samples = new PianoSample[presets.Length][];
         foreach (Chunk instrument in Chunks(bytes, instruments.Start, instruments.End))
         {
             if (instrument.Name != "ins ")
                 continue;
             int header = Find(bytes, instrument, "insh").Start;
-            if (BitConverter.ToUInt32(bytes, header + 4) != 0 ||
-                BitConverter.ToUInt32(bytes, header + 8) != 0)
+            if (BitConverter.ToUInt32(bytes, header + 4) != 0)
+                continue;
+            uint program = BitConverter.ToUInt32(bytes, header + 8);
+            int index = Array.FindIndex(presets, preset => preset.Program == program);
+            if (index < 0)
                 continue;
 
             PianoSample[] keys = new PianoSample[128];
@@ -107,10 +124,12 @@ sealed class PianoSample
                     keys[note] = sample;
             }
             if (Array.Exists(keys, sample => sample == null))
-                throw new InvalidDataException("ピアノ音源に一部の音域がありません。");
-            return keys;
+                throw new InvalidDataException(presets[index].Name + "の音源に一部の音域がありません。");
+            samples[index] = keys;
         }
-        throw new InvalidDataException("Windowsのピアノ音源が見つかりません。");
+        if (Array.Exists(samples, instrument => instrument == null))
+            throw new InvalidDataException("WindowsのGM音源に必要な楽器が見つかりません。");
+        return samples;
     }
 }
 
@@ -129,16 +148,36 @@ sealed class Piano : IDisposable
     const int Frames = 441; // 10 ms per buffer at 44.1 kHz.
     const int BufferCount = 7;
     const int Done = 1;
-    readonly PianoSample[] _keys = PianoSample.Load();
+    public static readonly InstrumentPreset[] Instruments =
+    {
+        new InstrumentPreset(0, "グランドピアノ", "Piano"),
+        new InstrumentPreset(4, "エレクトリックピアノ", "E.Piano"),
+        new InstrumentPreset(5, "FMエレクトリックピアノ", "FM EP"),
+        new InstrumentPreset(6, "ハープシコード", "Harpsi."),
+        new InstrumentPreset(11, "ヴィブラフォン", "Vibes"),
+        new InstrumentPreset(12, "マリンバ", "Marimba"),
+        new InstrumentPreset(16, "ドローバーオルガン", "Organ"),
+        new InstrumentPreset(19, "パイプオルガン", "Pipe Org."),
+        new InstrumentPreset(24, "ナイロンギター", "Nylon"),
+        new InstrumentPreset(25, "スチールギター", "Steel"),
+        new InstrumentPreset(32, "アコースティックベース", "A.Bass"),
+        new InstrumentPreset(33, "エレクトリックベース", "E.Bass"),
+        new InstrumentPreset(40, "ヴァイオリン", "Violin"),
+        new InstrumentPreset(48, "ストリングス", "Strings"),
+        new InstrumentPreset(56, "トランペット", "Trumpet"),
+        new InstrumentPreset(73, "フルート", "Flute")
+    };
+
+    readonly PianoSample[][] _keys = PianoSample.Load(Instruments);
     readonly object _gate = new object();
     readonly List<Voice> _voices = new List<Voice>(64);
     public const int ScreenChannel = 16; // MIDI uses channels 0–15.
     public const int LiveChannelCount = ScreenChannel + 1;
     public const int PadGameChannel = LiveChannelCount;
     public const int PlaybackChannelStart = PadGameChannel + 1;
-    const int ChannelCount = PlaybackChannelStart + LiveChannelCount;
-    readonly bool[] _pedal = new bool[ChannelCount];
-    readonly double[] _pitchBend = new double[ChannelCount];
+    readonly Dictionary<int, ChannelSettings> _channels = new Dictionary<int, ChannelSettings>();
+    readonly DelayLine _liveDelay = new DelayLine();
+    readonly DelayLine _playbackDelay = new DelayLine();
     readonly ManualResetEvent _ready = new ManualResetEvent(false);
     readonly IntPtr[] _headers = new IntPtr[BufferCount];
     readonly IntPtr[] _data = new IntPtr[BufferCount];
@@ -159,9 +198,49 @@ sealed class Piano : IDisposable
     double[] _metronomeClick = MetronomeAccent;
     int _clickFrame;
 
+    sealed class ChannelSettings
+    {
+        public bool Sustain;
+        public double PitchBend;
+        public double Echo;
+    }
+
+    sealed class DelayLine
+    {
+        readonly double[] _history = new double[Rate / 4];
+        readonly double[] _send = new double[Frames];
+        int _position;
+
+        public void Send(int frame, double signal)
+        {
+            _send[frame] += signal;
+        }
+
+        public void MixInto(double[] mix)
+        {
+            for (int frame = 0; frame < Frames; frame++)
+            {
+                double delayed = _history[_position];
+                mix[frame] += delayed;
+                _history[_position] = _send[frame] + delayed * .36;
+                _send[frame] = 0;
+                if (++_position == _history.Length)
+                    _position = 0;
+            }
+        }
+
+        public void Clear()
+        {
+            Array.Clear(_history, 0, _history.Length);
+            Array.Clear(_send, 0, _send.Length);
+            _position = 0;
+        }
+    }
+
     sealed class Voice
     {
         public PianoSample Sample;
+        public ChannelSettings Settings;
         public int Channel, Note;
         public bool Held = true;
         public double Position, Step, Level;
@@ -216,7 +295,24 @@ sealed class Piano : IDisposable
     {
         double semitones = 2.0 * offset / (offset > 0 ? PitchCenter - 1 : PitchCenter);
         lock (_gate)
-            _pitchBend[channel] = Math.Pow(2, semitones / 12) - 1;
+            GetChannel(channel).PitchBend = Math.Pow(2, semitones / 12) - 1;
+    }
+
+    public void Echo(int channel, int value)
+    {
+        lock (_gate)
+            GetChannel(channel).Echo = .55 * value / 127.0;
+    }
+
+    ChannelSettings GetChannel(int channel)
+    {
+        ChannelSettings settings;
+        if (!_channels.TryGetValue(channel, out settings))
+        {
+            settings = new ChannelSettings();
+            _channels.Add(channel, settings);
+        }
+        return settings;
     }
 
     public void SetMetronome(bool enabled)
@@ -238,9 +334,9 @@ sealed class Piano : IDisposable
         }
     }
 
-    public void Note(int channel, int note, int velocity, int holdMilliseconds = 0)
+    public void Note(int channel, int note, int velocity, int holdMilliseconds = 0, int instrument = 0)
     {
-        PlaySample(channel, note, velocity, holdMilliseconds, velocity == 0 ? null : _keys[note]);
+        PlaySample(channel, note, velocity, holdMilliseconds, velocity == 0 ? null : _keys[instrument][note]);
     }
 
     public void PlayCountInKick(int velocity)
@@ -261,7 +357,7 @@ sealed class Piano : IDisposable
                 _voices.RemoveAt(0);
             _voices.Add(new Voice
             {
-                Sample = sample, Channel = channel, Note = note,
+                Sample = sample, Channel = channel, Note = note, Settings = GetChannel(channel),
                 HeldFrames = holdMilliseconds == 0 ? int.MaxValue : Rate * holdMilliseconds / 1000,
                 Step = sample.Rate / (double)Rate * Math.Pow(2, (note - sample.Root + sample.Fine / 100.0) / 12),
                 Level = .62 * Math.Pow(velocity / 127.0, 1.4)
@@ -317,7 +413,7 @@ sealed class Piano : IDisposable
     public void Sustain(int channel, bool down)
     {
         lock (_gate)
-            _pedal[channel] = down;
+            GetChannel(channel).Sustain = down;
     }
 
     public void Clear(int channel, bool immediate)
@@ -332,11 +428,40 @@ sealed class Piano : IDisposable
                         voice.Held = false;
             if (channel < 0)
             {
-                Array.Clear(_pedal, 0, _pedal.Length);
-                Array.Clear(_pitchBend, 0, _pitchBend.Length);
+                foreach (ChannelSettings settings in _channels.Values)
+                    settings.Sustain = false;
+                _channels.Clear();
+                _liveDelay.Clear();
+                _playbackDelay.Clear();
             }
             else if (immediate)
-                _pedal[channel] = false;
+                GetChannel(channel).Sustain = false;
+        }
+    }
+
+    public void ClearPlayback(bool immediate)
+    {
+        lock (_gate)
+        {
+            if (immediate)
+            {
+                _voices.RemoveAll(voice => voice.Channel >= PlaybackChannelStart);
+                _playbackDelay.Clear();
+            }
+            else
+                foreach (Voice voice in _voices)
+                    if (voice.Channel >= PlaybackChannelStart)
+                    {
+                        voice.Held = false;
+                        voice.Settings.Sustain = false;
+                    }
+
+            List<int> playbackChannels = new List<int>();
+            foreach (int channel in _channels.Keys)
+                if (channel >= PlaybackChannelStart)
+                    playbackChannels.Add(channel);
+            foreach (int channel in playbackChannels)
+                _channels.Remove(channel);
         }
     }
 
@@ -356,9 +481,11 @@ sealed class Piano : IDisposable
                 Voice voice = _voices[v];
                 PianoSample sample = voice.Sample;
                 int releaseFrame = Frames;
-                if (!_pedal[voice.Channel])
+                if (!voice.Settings.Sustain)
                     releaseFrame = voice.Held ? Math.Max(0, voice.HeldFrames - voice.Age) : 0;
-                double step = voice.Step * (1 + _pitchBend[voice.Channel]);
+                double step = voice.Step * (1 + voice.Settings.PitchBend);
+                double echo = voice.Settings.Echo;
+                DelayLine delay = voice.Channel >= PlaybackChannelStart ? _playbackDelay : _liveDelay;
                 double naturalDecay = Math.Exp(-(0.4 + voice.Note * voice.Note * .00018) / Rate);
                 for (int frame = 0; frame < Frames; frame++)
                 {
@@ -372,7 +499,10 @@ sealed class Piano : IDisposable
                     double fraction = voice.Position - index;
                     double wave = sample.Data[index] + (sample.Data[next] - sample.Data[index]) * fraction;
                     double attack = Math.Min(1, voice.Age++ / 66.0);
-                    _mix[frame] += wave * attack * voice.Level * voice.Release;
+                    double signal = wave * attack * voice.Level * voice.Release;
+                    _mix[frame] += signal;
+                    if (echo > 0)
+                        delay.Send(frame, signal * echo);
                     voice.Position += step;
                     if (sample.LoopEnd > 0 && voice.Position >= sample.LoopEnd)
                         voice.Position = sample.LoopStart +
@@ -382,6 +512,8 @@ sealed class Piano : IDisposable
                     voice.Level *= naturalDecay;
                 }
             }
+            _liveDelay.MixInto(_mix);
+            _playbackDelay.MixInto(_mix);
         }
         int peak = 0;
         for (int frame = 0; frame < Frames; frame++)

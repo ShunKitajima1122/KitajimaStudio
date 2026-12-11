@@ -6,21 +6,23 @@ Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッ�
 
 1. FLkey 37をUSBで接続し、`KitajimaStudio.exe` を起動します。
 2. 「接続済み」と表示されたら、FLkeyの鍵盤を弾きます。画面の鍵盤もマウスで弾けます。
-3. 左端のノブで、音量を 0〜200% に調整できます。画面のノブは上下にドラッグします。
+3. 左端のノブで、音量を 0〜200% に調整できます。画面のノブは上下にドラッグすると1ピクセルにつき1刻みで調整できます。本体は Shift を押しながらノブを回すと1刻みで微調整できます。
 
 和音、打鍵の強さ、サステインペダルに対応しています。ポートが使用中の場合は、FL Studioなどポートを使っているアプリを閉じてから「再接続」を押してください。
 
-メイン画面には、FLkey 37の上面と同じ位置関係でパッド、ノブ、ホイール、各種ボタンが並びます。パッドを押すと点灯し、ノブとホイールは入力値に追従します。ノブの角度は、最初のMIDI値が届くか、画面でノブを操作したときに表示します。再生、録音、Shiftなど、FLkeyがMIDIで通知するボタンも点灯します。Scaleは有効中に点灯します。LCDには表示音域と接続状態が出ます。
+メイン画面には、FLkey 37の上面と同じ位置関係でパッド、ノブ、ホイール、各種ボタンが並びます。パッドを押すと点灯し、ノブとホイールは入力値に追従します。ノブの角度は、最初のMIDI値が届くか、画面でノブを操作したときに表示します。再生、録音、Shiftなど、FLkeyがMIDIで通知するボタンも点灯します。Scaleは有効中に点灯します。LCDには表示音域と接続状態が出ます。本体または画面のパッドで、ピアノ、ギター、ストリングスなど16種類の音色を選べます。
 
 接続時に本体をDAWモードにして、パッドをChannel Rack、ノブをChannel Volumeに設定します。「DAW OFFLINE」でも鍵盤とホイールは使えます。パッドやノブが反応しない場合は「再接続」でモードを戻してください。Octave、Settingsなど、本体内で処理されるボタンの押下は表示されません。
 
 ### ピッチとメトロノーム
 
-本体のPitchホイールを動かすと、鳴っている音も含めて上下2半音の範囲で音程が変わります。「Metronome」ボタン（画面では「Metro」）でメトロノームをオン・オフできます。初期値は120 BPMで、左から2つ目のノブで40〜240 BPMに調整できます。4拍ごとに1拍目を高い音で鳴らします。
+本体のPitchホイールを動かすと、鳴っている音も含めて上下2半音の範囲で音程が変わります。Modulationホイールを上げるとエコーが強くなり、最下部でエコーへの入力が止まります。「Metronome」ボタン（画面では「Metro」）でメトロノームをオン・オフできます。初期値は120 BPMで、左から2つ目のノブで40〜240 BPMに調整できます。4拍ごとに1拍目を高い音で鳴らします。
 
 ### 録音と再生
 
-本体または画面の「●」で録音を始め、鍵盤を弾き、「■」で録音を終えます。「▶」で先頭から再生し、再生中に「■」を押すと停止します。録音中の「●」でも録音を終えられます。打鍵のタイミング、強さ、サステイン、ピッチベンドを記録し、画面の鍵盤で弾いた音も入ります。次の録音を始めるか、アプリを閉じるまで、直近の録音を再生できます。
+本体または画面の「●」で録音を始め、鍵盤を弾き、「■」で録音を終えます。「▶」で先頭から再生し、再生中に「■」を押すと停止します。録音中の「●」でも録音を終えられます。打鍵のタイミング、強さ、サステイン、ピッチベンドを記録し、画面の鍵盤で弾いた音も入ります。「保存」で演奏を `.kst` ファイルに保存し、「開く」で再読込できます。「MIDI書き出し」ではノート、音色、サステイン、ピッチベンド、Modulationの値を `.mid` に書き出します。合成したピアノ音やエコーそのものはMIDIファイルに含まれません。
+
+「4小節ループ」を選んで録音すると、4/4の4小節が繰り返されます。次の周回から直前の演奏が再生され、その上に別の音を重ねられます。ループ再生中の「●」で重ね録りを始め、もう一度「●」を押すと再生だけ続きます。「■」で終了し、「新規」で空の録音に切り替えます。ループのテンポは停止中に変更できます。
 
 ### オクターブの表示
 
@@ -84,7 +86,7 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\KitajimaStudio.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\PianoRecording.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\KitajimaStudio.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\PianoRecording.cs src\RecordingTake.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\KitajimaStudio.exe
 ```

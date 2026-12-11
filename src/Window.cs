@@ -55,12 +55,18 @@ sealed class PianoWindow : Form
     readonly Label _activity = new Label();
     readonly Label _range = new Label();
     readonly Button _syncButton;
+    readonly CheckBox _loopMode;
+    readonly Button _newTake, _openTake, _saveTake, _exportTake;
+    bool _fileDialogOpen;
+    bool _loopRunning;
     bool _waitingForLowestKey;
     bool _connected;
     readonly Timer _monitor = new Timer { Interval = 1500 };
     readonly bool[,] _held = new bool[16, 128];
     readonly bool[] _sustain = new bool[16];
     readonly int[] _pitchBend = new int[16];
+    readonly int[] _echo = new int[Piano.LiveChannelCount];
+    int _instrument;
     bool _metronome;
     readonly string _verifyPath;
     IntPtr _midi;
@@ -126,8 +132,13 @@ sealed class PianoWindow : Form
         Controls.Add(_flkeyPanel);
         _flkeyPanel.TransportPressed += HandleTransport;
         _flkeyPanel.VolumeChanged += _piano.Volume;
-        _flkeyPanel.TempoChanged += _piano.SetTempo;
-        _recording.StateChanged += UpdateActivity;
+        _flkeyPanel.TempoChanged += tempo =>
+        {
+            _recording.SetTempo(tempo);
+            _piano.SetTempo(tempo);
+        };
+        _flkeyPanel.InstrumentSelected += instrument => _instrument = instrument;
+        _recording.StateChanged += UpdateRecordingState;
         _recording.KeyChanged += (note, pressed) =>
         {
             if (pressed && !_waitingForLowestKey)
@@ -136,11 +147,35 @@ sealed class PianoWindow : Form
             UpdateActivity();
         };
 
-        _activity.SetBounds(28, 517, 1064, 27);
+        _activity.SetBounds(28, 517, 502, 27);
         _activity.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         _activity.ForeColor = Muted;
         _activity.AutoEllipsis = true;
         Controls.Add(_activity);
+
+        _loopMode = new CheckBox
+        {
+            Text = "4小節ループ", Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat,
+            TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.FromArgb(36, 45, 59),
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+        };
+        _loopMode.FlatAppearance.BorderColor = Color.FromArgb(66, 82, 105);
+        _loopMode.FlatAppearance.CheckedBackColor = Color.FromArgb(34, 82, 72);
+        _loopMode.SetBounds(543, 509, 125, 35);
+        _loopMode.CheckedChanged += (sender, args) =>
+        {
+            if (_recording.LoopMode != _loopMode.Checked)
+                _recording.SelectMode(_loopMode.Checked);
+        };
+        Controls.Add(_loopMode);
+        _newTake = AddTakeButton("新規", 678, 86, () =>
+        {
+            if (ConfirmDiscard(_recording.Take))
+                _recording.NewTake();
+        });
+        _openTake = AddTakeButton("開く", 774, 86, OpenTake);
+        _saveTake = AddTakeButton("保存", 870, 86, () => SaveTake(false));
+        _exportTake = AddTakeButton("MIDI書き出し", 966, 126, () => SaveTake(true));
 
         _monitor.Tick += (sender, args) =>
         {
@@ -169,18 +204,129 @@ sealed class PianoWindow : Form
             else
                 _monitor.Start();
         };
+        UpdateRecordingState();
+    }
+
+    Button AddTakeButton(string label, int x, int width, Action action)
+    {
+        Button button = MakeButton(label, x, 509, width);
+        button.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        button.Click += (sender, args) => RunFileAction(action);
+        Controls.Add(button);
+        return button;
+    }
+
+    bool ConfirmDiscard(RecordingTake take)
+    {
+        return take == null || !take.Dirty ||
+            MessageBox.Show(this, "保存していない録音があります。置き換えますか？", EntryPoint.AppName,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
+
+    void RunFileAction(Action action)
+    {
+        if (_fileDialogOpen || _recording.State != RecordingState.Idle)
+            return;
+        _fileDialogOpen = true;
+        try
+        {
+            action();
+        }
+        catch (InvalidDataException error)
+        {
+            ShowFileError(error);
+        }
+        catch (IOException error)
+        {
+            ShowFileError(error);
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            ShowFileError(error);
+        }
+        finally
+        {
+            _fileDialogOpen = false;
+            UpdateRecordingState();
+        }
+    }
+
+    void ShowFileError(Exception error)
+    {
+        MessageBox.Show(this, error.Message, EntryPoint.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+    }
+
+    void OpenTake()
+    {
+        using (OpenFileDialog dialog = new OpenFileDialog { Filter = "KitajimaStudio録音 (*.kst)|*.kst" })
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            RecordingTake take = RecordingTake.Load(dialog.FileName);
+            if (!ConfirmDiscard(_recording.TakeForMode(take.Loop)))
+                return;
+            _flkeyPanel.ShowTempo(take.Tempo, false);
+            _piano.SetTempo(take.Tempo);
+            _recording.Load(take);
+        }
+    }
+
+    void SaveTake(bool midi)
+    {
+        RecordingTake take = _recording.Take;
+        if (take == null || !take.HasNotes)
+            return;
+
+        using (SaveFileDialog dialog = new SaveFileDialog
+        {
+            Filter = midi ? "標準MIDIファイル (*.mid)|*.mid" : "KitajimaStudio録音 (*.kst)|*.kst",
+            DefaultExt = midi ? "mid" : "kst",
+            FileName = "KitajimaStudio-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+        })
+        {
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                if (midi)
+                    take.ExportMidi(dialog.FileName);
+                else
+                    take.Save(dialog.FileName);
+            }
+        }
+    }
+
+    void UpdateRecordingState()
+    {
+        bool idle = _recording.State == RecordingState.Idle;
+        bool loop = _recording.LoopMode;
+        _loopMode.Checked = loop;
+        _loopMode.Enabled = idle;
+        _openTake.Enabled = idle;
+        _newTake.Enabled = _saveTake.Enabled = _exportTake.Enabled = idle && _recording.HasTake;
+        bool loopRunning = loop && !idle;
+        if (loop && _recording.Take != null)
+        {
+            int tempo = _recording.Take.Tempo;
+            if (tempo != _flkeyPanel.Tempo)
+                _piano.SetTempo(tempo);
+            _flkeyPanel.ShowTempo(tempo, loopRunning);
+        }
+        else
+            _flkeyPanel.ShowTempo(_flkeyPanel.Tempo, false);
+        if (_metronome && loopRunning && !_loopRunning)
+            _piano.SetMetronome(true);
+        _loopRunning = loopRunning;
         UpdateActivity();
     }
 
     void HandleTransport(TransportButton button)
     {
-        if (_gameOpen)
+        if (_gameOpen || _fileDialogOpen)
             return;
 
         switch (button)
         {
             case TransportButton.Record:
-                _recording.Record(_sustain, _pitchBend);
+                _recording.Record(_flkeyPanel.Tempo, _sustain, _pitchBend, _echo);
                 break;
             case TransportButton.Play:
                 _recording.Play();
@@ -424,8 +570,8 @@ sealed class PianoWindow : Form
         {
             int velocity = kind == 0x90 ? value : 0;
             _held[channel, key] = velocity > 0;
-            _piano.Note(channel, key, velocity);
-            _recording.Capture(RecordedInput.Note, channel, key, velocity);
+            _piano.Note(channel, key, velocity, instrument: _instrument);
+            _recording.Capture(RecordedInput.Note, channel, key, velocity, _instrument);
             if (velocity > 0)
             {
                 if (_waitingForLowestKey)
@@ -445,13 +591,23 @@ sealed class PianoWindow : Form
             SetPitchBend(channel, ((value << 7) | key) - Piano.PitchCenter);
             return;
         }
+        else if (kind == 0xB0 && key == 1)
+        {
+            SetEcho(channel, value);
+            SetEcho(Piano.ScreenChannel, value);
+            return;
+        }
         else if (kind == 0xB0 && (key == 64 || key == 121))
         {
             _sustain[channel] = key == 64 && value >= 64;
             _piano.Sustain(channel, _sustain[channel]);
             _recording.Capture(RecordedInput.Sustain, channel, value: _sustain[channel] ? 1 : 0);
             if (key == 121)
+            {
                 SetPitchBend(channel, 0);
+                SetEcho(channel, 0);
+                SetEcho(Piano.ScreenChannel, 0);
+            }
         }
         else if (kind == 0xB0 && (key == 120 || key == 123))
         {
@@ -479,6 +635,15 @@ sealed class PianoWindow : Form
         _recording.Capture(RecordedInput.PitchBend, channel, value: offset);
     }
 
+    void SetEcho(int channel, int value)
+    {
+        if (_echo[channel] == value)
+            return;
+        _echo[channel] = value;
+        _piano.Echo(channel, value);
+        _recording.Capture(RecordedInput.Echo, channel, value: value);
+    }
+
     void PlayOnScreen(int note)
     {
         if (_mouseNote == note)
@@ -493,8 +658,8 @@ sealed class PianoWindow : Form
         }
         if (note >= 0)
         {
-            _piano.Note(Piano.ScreenChannel, note, 92);
-            _recording.Capture(RecordedInput.Note, Piano.ScreenChannel, note, 92);
+            _piano.Note(Piano.ScreenChannel, note, 92, instrument: _instrument);
+            _recording.Capture(RecordedInput.Note, Piano.ScreenChannel, note, 92, _instrument);
             UpdateKey(note);
             _lastNote = note;
             _lastVelocity = 92;
@@ -518,13 +683,14 @@ sealed class PianoWindow : Form
             text += "   ·   サステイン";
         if (_waitingForLowestKey)
             text = "FLkeyの一番左の白鍵を押してください";
+        string bar = _recording.LoopBar > 0 ? "   ·   " + _recording.LoopBar + "/4小節" : "";
         switch (_recording.State)
         {
             case RecordingState.Recording:
-                text = "● 録音中   ·   " + text;
+                text = "● 録音中" + bar + "   ·   " + text;
                 break;
             case RecordingState.Playing:
-                text = "▶ 再生中   ·   " + text;
+                text = "▶ 再生中" + bar + "   ·   " + text;
                 break;
             default:
                 if (_recording.HasTake)
@@ -545,6 +711,7 @@ sealed class PianoWindow : Form
         Array.Clear(_held, 0, _held.Length);
         Array.Clear(_sustain, 0, _sustain.Length);
         Array.Clear(_pitchBend, 0, _pitchBend.Length);
+        Array.Clear(_echo, 0, _echo.Length);
         _mouseNote = _lastNote = -1;
         _keys.Clear();
         UpdateActivity();

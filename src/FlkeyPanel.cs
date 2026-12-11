@@ -79,9 +79,12 @@ sealed class FlkeyPanel : Control
     readonly ToolTip _transportHints = new ToolTip();
     RecordingState _transportState;
     bool _metronome;
-    int _volumePosition = (Piano.DefaultVolume * MidiMax + MaximumVolume / 2) / MaximumVolume;
-    int _tempoPosition = ((Piano.DefaultTempo - Piano.MinimumTempo) * MidiMax +
-        (Piano.MaximumTempo - Piano.MinimumTempo) / 2) / (Piano.MaximumTempo - Piano.MinimumTempo);
+    int _volume = Piano.DefaultVolume;
+    int _tempo = Piano.DefaultTempo;
+    bool _tempoLocked;
+    bool _shiftHeld;
+    int _instrument;
+    readonly int?[] _hardwareKnobs = new int?[2];
     int _draggedKnob = -1;
     int _dragStartY;
     int _dragStartValue;
@@ -142,9 +145,18 @@ sealed class FlkeyPanel : Control
     public event Action<int> VolumeChanged;
     public event Action<int> TempoChanged;
 
-    int VolumePercent { get { return (_volumePosition * MaximumVolume + MidiMax / 2) / MidiMax; } }
-    int Tempo { get { return Piano.MinimumTempo +
-        (_tempoPosition * (Piano.MaximumTempo - Piano.MinimumTempo) + MidiMax / 2) / MidiMax; } }
+    public event Action<int> InstrumentSelected;
+
+    public int Tempo { get { return _tempo; } }
+
+    public void ShowTempo(int bpm, bool locked)
+    {
+        if (_tempo == bpm && _tempoLocked == locked)
+            return;
+        _tempo = bpm;
+        _tempoLocked = locked;
+        Invalidate();
+    }
 
     public void SetMetronome(bool enabled)
     {
@@ -209,6 +221,8 @@ sealed class FlkeyPanel : Control
 
         _dawConnected = connected;
         _padLayout = FlkeyPads.PadLayout;
+        _shiftHeld = false;
+        Array.Clear(_hardwareKnobs, 0, _hardwareKnobs.Length);
         Array.Clear(_padsHeld, 0, _padsHeld.Length);
         Array.Clear(_knobs, 0, _knobs.Length);
         Array.Clear(_buttonsHeld, 0, _buttonsHeld.Length);
@@ -267,7 +281,10 @@ sealed class FlkeyPanel : Control
             Array.Clear(_padsHeld, 0, _padsHeld.Length);
         }
         else if (message == 0x09BF)
+        {
             Array.Clear(_knobs, 0, _knobs.Length);
+            Array.Clear(_hardwareKnobs, 0, _hardwareKnobs.Length);
+        }
         else if (kind == 0x90 || kind == 0x80)
         {
             if (_padLayout != FlkeyPads.PadLayout)
@@ -275,30 +292,84 @@ sealed class FlkeyPanel : Control
             int pad = FlkeyPads.ChannelRackPadIndex(controller);
             if (pad < 0)
                 return;
-            _padsHeld[pad] = kind == 0x90 && value > 0;
+            bool pressed = kind == 0x90 && value > 0;
+            if (pressed && !_padsHeld[pad] && !_shiftHeld)
+                SelectInstrument(pad);
+            _padsHeld[pad] = pressed;
         }
         else if ((packed & 0xFF) == 0xBF && controller >= 0x15 && controller < 0x15 + _knobs.Length)
-            SetKnob(controller - 0x15, value);
+            ReceiveKnob(controller - 0x15, value);
         else if (!SetButton(message, value > 0))
             return;
         Invalidate();
     }
 
-    void SetKnob(int index, int value)
+    void SelectInstrument(int instrument)
+    {
+        if (_instrument == instrument)
+            return;
+        _instrument = instrument;
+        if (InstrumentSelected != null)
+            InstrumentSelected(instrument);
+        Invalidate();
+    }
+
+    void ReceiveKnob(int index, int value)
     {
         _knobs[index] = value;
+        if (index >= _hardwareKnobs.Length)
+            return;
+        int? previous = _hardwareKnobs[index];
+        _hardwareKnobs[index] = value;
+        int minimum = index == 0 ? 0 : Piano.MinimumTempo;
+        int maximum = index == 0 ? MaximumVolume : Piano.MaximumTempo;
+        if (_shiftHeld)
+        {
+            if (previous.HasValue)
+                AdjustKnob(index, (index == 0 ? _volume : _tempo) + value - previous.Value);
+        }
+        else
+            AdjustKnob(index, minimum + (value * (maximum - minimum) + MidiMax / 2) / MidiMax);
+    }
+
+    void AdjustKnob(int index, int value)
+    {
         if (index == 0)
         {
-            _volumePosition = value;
+            int percent = Math.Max(0, Math.Min(MaximumVolume, value));
+            if (_volume == percent)
+                return;
+            _volume = percent;
             if (VolumeChanged != null)
-                VolumeChanged(VolumePercent);
+                VolumeChanged(percent);
         }
-        else if (index == 1)
+        else if (!_tempoLocked)
         {
-            _tempoPosition = value;
+            int bpm = Math.Max(Piano.MinimumTempo, Math.Min(Piano.MaximumTempo, value));
+            if (_tempo == bpm)
+                return;
+            _tempo = bpm;
             if (TempoChanged != null)
-                TempoChanged(Tempo);
+                TempoChanged(bpm);
         }
+    }
+
+    float PanelX(Point point)
+    {
+        return (point.X - (Width - PanelWidth * PanelScale) / 2) / PanelScale;
+    }
+
+    int PadAt(Point point)
+    {
+        if (PanelScale <= 0)
+            return -1;
+        float y = point.Y / PanelScale;
+        int row = y >= 100 && y < 146 ? 0 : y >= 152 && y < 198 ? 1 : -1;
+        float x = PanelX(point) - PadStart;
+        if (row < 0 || x < 0)
+            return -1;
+        int column = (int)x / PadStep;
+        return column < PadColumns && x - column * PadStep < 46 ? row * PadColumns + column : -1;
     }
 
     int KnobAt(Point point)
@@ -307,7 +378,7 @@ sealed class FlkeyPanel : Control
         if (scale <= 0)
             return -1;
 
-        float x = (point.X - (Width - PanelWidth * scale) / 2) / scale;
+        float x = PanelX(point);
         float y = point.Y / scale;
         if (y < 30 || y > 73)
             return -1;
@@ -323,12 +394,21 @@ sealed class FlkeyPanel : Control
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left)
             return;
+        int pad = PadAt(e.Location);
+        if (pad >= 0)
+        {
+            SelectInstrument(pad);
+            return;
+        }
+
         _draggedKnob = KnobAt(e.Location);
+        if (_draggedKnob == 1 && _tempoLocked)
+            _draggedKnob = -1;
         if (_draggedKnob < 0)
             return;
 
         _dragStartY = e.Y;
-        _dragStartValue = _draggedKnob == 0 ? _volumePosition : _tempoPosition;
+        _dragStartValue = _draggedKnob == 0 ? _volume : _tempo;
         Capture = true;
     }
 
@@ -337,14 +417,20 @@ sealed class FlkeyPanel : Control
         base.OnMouseMove(e);
         if (_draggedKnob < 0)
         {
-            Cursor = KnobAt(e.Location) >= 0 ? Cursors.SizeNS : Cursors.Default;
+            int knob = KnobAt(e.Location);
+            Cursor = knob == 0 || (knob == 1 && !_tempoLocked) ? Cursors.SizeNS :
+                PadAt(e.Location) >= 0 ? Cursors.Hand : Cursors.Default;
             return;
         }
 
-        int value = Math.Max(0, Math.Min(MidiMax, _dragStartValue + (_dragStartY - e.Y)));
-        if (_knobs[_draggedKnob] == value)
+        int before = _draggedKnob == 0 ? _volume : _tempo;
+        AdjustKnob(_draggedKnob, _dragStartValue + _dragStartY - e.Y);
+        int current = _draggedKnob == 0 ? _volume : _tempo;
+        if (current == before)
             return;
-        SetKnob(_draggedKnob, value);
+        int minimum = _draggedKnob == 0 ? 0 : Piano.MinimumTempo;
+        int maximum = _draggedKnob == 0 ? MaximumVolume : Piano.MaximumTempo;
+        _knobs[_draggedKnob] = (int)Math.Round((current - minimum) * MidiMax / (double)(maximum - minimum));
         Invalidate();
     }
 
@@ -370,6 +456,8 @@ sealed class FlkeyPanel : Control
                 continue;
             bool pressed = held && !_buttonsHeld[i];
             _buttonsHeld[i] = held;
+            if (message == 0x6CB0)
+                _shiftHeld = held;
             if (held && message != 0x0EBF) // Scale reports its enabled state.
                 _buttonHighlightUntil[i] = _inputClock.ElapsedMilliseconds + 150;
             if (!held && _buttonHighlightUntil[i] > _inputClock.ElapsedMilliseconds)
@@ -443,7 +531,7 @@ sealed class FlkeyPanel : Control
             PanelWidth - 2 * KeyboardInset + 8, Height / scale - KeyboardTop - 4), 5, Recess, Edge);
 
         PaintWheel(graphics, 31, "Pitch", _pitch / 16383f, _pitch != Piano.PitchCenter);
-        PaintWheel(graphics, 104, "Modulation", _modulation / (float)MidiMax, _modulation != 0);
+        PaintWheel(graphics, 104, "Mod / Echo", _modulation / (float)MidiMax, _modulation != 0);
         PaintLabel(graphics, "Scale/Root", _buttonFont, Muted, 184, 77, 48, 16);
         PaintLabel(graphics, "Octave", _buttonFont, Muted, 184, 160, 48, 18);
         PaintLabel(graphics, "Page", _buttonFont, Muted, 278, 125, 102, 20);
@@ -477,16 +565,16 @@ sealed class FlkeyPanel : Control
                 receivedKnobs++;
 
             Color accent = PadAccents[column / 2];
-            PaintPad(graphics, x, 100, accent, _padsHeld[column]);
-            PaintPad(graphics, x, 152, accent, _padsHeld[column + PadColumns]);
+            PaintPad(graphics, x, 100, accent, column);
+            PaintPad(graphics, x, 152, accent, column + PadColumns);
         }
-        PaintLabel(graphics, "Vol " + VolumePercent + "%", _buttonFont, Ink, PadStart - 1, 62, 48, 14);
+        PaintLabel(graphics, "Vol " + _volume + "%", _buttonFont, Ink, PadStart - 1, 62, 48, 14);
         PaintLabel(graphics, Tempo + " BPM", _buttonFont, Ink, PadStart + PadStep - 1, 62, 48, 14);
         string potLabel = _dawConnected && receivedKnobs < _knobs.Length
             ? "Knob positions  ·  " + receivedKnobs + "/" + _knobs.Length
             : "Pot Mode";
         PaintLabel(graphics, potLabel, _buttonFont, Muted, PadStart, 75, 410, 20);
-        PaintLabel(graphics, _dawConnected && _padLayout == FlkeyPads.PadLayout ? "Channel Rack" : "Pad Mode", _buttonFont, Muted, PadStart, 198, 410, 20);
+        PaintLabel(graphics, "Instrument  ·  " + Piano.Instruments[_instrument].PadLabel, _buttonFont, Ink, PadStart, 198, 410, 20);
         graphics.Restore(state);
     }
 
@@ -521,11 +609,14 @@ sealed class FlkeyPanel : Control
             graphics.DrawLine(position, center + 4 * x, 48 + 4 * y, center + 11 * x, 48 + 11 * y);
     }
 
-    static void PaintPad(Graphics graphics, int x, int y, Color accent, bool held)
+    void PaintPad(Graphics graphics, int x, int y, Color accent, int index)
     {
+        bool held = _padsHeld[index];
+        bool selected = index == _instrument;
         Color fill = Color.FromArgb(accent.R / 3, accent.G / 3, accent.B / 3);
-        PaintWell(graphics, new RectangleF(x, y, 46, 46), 6, Recess, Edge);
-        PaintWell(graphics, new RectangleF(x + 4, y + 4, 38, 38), 4, held ? accent : fill, accent);
+        PaintWell(graphics, new RectangleF(x, y, 46, 46), 6, selected ? Mint : Recess, selected ? Mint : Edge);
+        PaintWell(graphics, new RectangleF(x + 4, y + 4, 38, 38), 4, held ? accent : fill, selected ? Mint : accent);
+        PaintLabel(graphics, Piano.Instruments[index].PadLabel, _buttonFont, held ? Recess : Ink, x, y, 46, 46);
     }
 
     static void PaintLabel(Graphics graphics, string text, Font font, Color color, float x, float y, float w, float h)
