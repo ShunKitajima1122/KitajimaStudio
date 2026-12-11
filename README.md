@@ -14,6 +14,10 @@ Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッ�
 
 接続時に本体をDAWモードにして、パッドをChannel Rack、ノブをChannel Volumeに設定します。「DAW OFFLINE」でも鍵盤とホイールは使えます。パッドやノブが反応しない場合は「再接続」でモードを戻してください。Octave、Settingsなど、本体内で処理されるボタンの押下は表示されません。
 
+### 録音と再生
+
+本体または画面の「●」で録音を始め、鍵盤を弾き、「■」で録音を終えます。「▶」で先頭から再生し、再生中に「■」を押すと停止します。録音中の「●」でも録音を終えられます。打鍵のタイミング、強さ、サステインを記録し、画面の鍵盤で弾いた音も入ります。次の録音を始めるか、アプリを閉じるまで、直近の録音を再生できます。
+
 ### オクターブの表示
 
 FLkey本体でオクターブを変更すると、次に鍵盤を弾いたときに変更後の音程が届きます。現在の表示範囲を外れる音を弾くと、画面の鍵盤も移動します。本体と画面の音域を正確にそろえるには、画面の「音域を同期」を押して、FLkeyの一番左の白鍵を弾いてください。
@@ -76,7 +80,7 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\PianoRecording.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\KitajimaStudio.exe
 ```

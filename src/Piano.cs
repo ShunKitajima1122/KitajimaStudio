@@ -125,8 +125,11 @@ sealed class Piano : IDisposable
     readonly PianoSample[] _keys = PianoSample.Load();
     readonly object _gate = new object();
     readonly List<Voice> _voices = new List<Voice>(64);
-    public const int PadGameChannel = 17; // MIDI uses 0–15 and the on-screen keys use 16.
-    readonly bool[] _pedal = new bool[PadGameChannel + 1];
+    public const int ScreenChannel = 16; // MIDI uses channels 0–15.
+    public const int LiveChannelCount = ScreenChannel + 1;
+    public const int PadGameChannel = LiveChannelCount;
+    public const int PlaybackChannelStart = PadGameChannel + 1;
+    readonly bool[] _pedal = new bool[PlaybackChannelStart + LiveChannelCount];
     readonly ManualResetEvent _ready = new ManualResetEvent(false);
     readonly IntPtr[] _headers = new IntPtr[BufferCount];
     readonly IntPtr[] _data = new IntPtr[BufferCount];

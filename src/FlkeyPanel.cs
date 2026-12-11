@@ -5,6 +5,13 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Windows.Forms;
 
+enum TransportButton
+{
+    Play,
+    Stop,
+    Record
+}
+
 sealed class FlkeyPanel : Control
 {
     const int PanelWidth = 1200;
@@ -18,6 +25,8 @@ sealed class FlkeyPanel : Control
     const int MidiMax = 127;
     const int PlayMessage = 0x73BF;
     const int StopMessage = 0x74BF;
+    const int RecordMessage = 0x75BF;
+    static readonly int[] TransportMessages = { PlayMessage, StopMessage, RecordMessage };
     static readonly Color Surface = Color.FromArgb(29, 38, 52);
     static readonly Color Edge = Color.FromArgb(57, 73, 94);
     static readonly Color Recess = Color.FromArgb(15, 21, 30);
@@ -54,7 +63,7 @@ sealed class FlkeyPanel : Control
         new PanelButton(1116, 146, "Redo", message: 0x4DBF),
         new PanelButton(957, 179, "▶", message: PlayMessage),
         new PanelButton(1010, 179, "■", message: StopMessage),
-        new PanelButton(1063, 179, "●", message: 0x75BF),
+        new PanelButton(1063, 179, "●", message: RecordMessage),
         new PanelButton(1116, 179, "Score Log", message: 0x76BF)
     };
 
@@ -62,6 +71,10 @@ sealed class FlkeyPanel : Control
     readonly Font _buttonFont = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Pixel);
     readonly Font _displayFont = new Font("Consolas", 12, FontStyle.Bold, GraphicsUnit.Pixel);
     readonly Keyboard _keys;
+    readonly Button[] _transportButtons = new Button[TransportMessages.Length];
+    readonly Font _transportFont = new Font("Segoe UI Symbol", 8f);
+    readonly ToolTip _transportHints = new ToolTip();
+    RecordingState _transportState;
     readonly bool[] _padsHeld = new bool[FlkeyPads.Count];
     readonly int?[] _knobs = new int?[PadColumns];
     readonly bool[] _buttonsHeld = new bool[Buttons.Length];
@@ -83,8 +96,72 @@ sealed class FlkeyPanel : Control
         DoubleBuffered = true;
         ResizeRedraw = true;
         AccessibleName = "FLkey 37 コントロールパネル";
+        string[] labels = { "再生", "停止", "録音" };
+        for (int i = 0; i < Buttons.Length; i++)
+        {
+            PanelButton definition = Buttons[i];
+            int index = Array.IndexOf(TransportMessages, definition.Message);
+            if (index < 0)
+                continue;
+
+            Button button = new Button
+            {
+                Text = definition.Label,
+                Font = _transportFont,
+                UseCompatibleTextRendering = true,
+                AccessibleName = labels[index],
+                FlatStyle = FlatStyle.Flat,
+                Padding = Padding.Empty,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Cursor = Cursors.Hand,
+                TabIndex = index
+            };
+            button.FlatAppearance.BorderColor = Edge;
+            button.FlatAppearance.MouseOverBackColor = Edge;
+            button.Click += (sender, args) => PressTransport(definition.Message);
+            _transportButtons[index] = button;
+            _transportHints.SetToolTip(button, labels[index]);
+        }
+        Controls.AddRange(_transportButtons);
         Controls.Add(_keys);
+        RefreshTransport();
         _highlightTimer.Tick += (sender, args) => RefreshButtonHighlights();
+    }
+
+    public event Action<TransportButton> TransportPressed;
+
+    public void SetTransportState(RecordingState state)
+    {
+        if (_transportState == state)
+            return;
+        _transportState = state;
+        RefreshTransport();
+    }
+
+    void PressTransport(int message)
+    {
+        SetButton(message, true);
+        SetButton(message, false);
+    }
+
+    void RefreshTransport()
+    {
+        long now = _inputClock.ElapsedMilliseconds;
+        for (int i = 0; i < Buttons.Length; i++)
+        {
+            int index = Array.IndexOf(TransportMessages, Buttons[i].Message);
+            if (index < 0)
+                continue;
+
+            bool recording = index == (int)TransportButton.Record;
+            bool active = _buttonsHeld[i] || _buttonHighlightUntil[i] > now ||
+                (recording && _transportState == RecordingState.Recording) ||
+                (index == (int)TransportButton.Play && _transportState == RecordingState.Playing);
+            Color accent = recording ? Color.FromArgb(240, 131, 133) : Mint;
+            Button button = _transportButtons[index];
+            button.BackColor = active ? accent : Color.FromArgb(39, 54, 72);
+            button.ForeColor = active ? Recess : recording ? accent : Ink;
+        }
     }
 
     float PanelScale
@@ -114,6 +191,7 @@ sealed class FlkeyPanel : Control
         Array.Clear(_buttonsHeld, 0, _buttonsHeld.Length);
         Array.Clear(_buttonHighlightUntil, 0, _buttonHighlightUntil.Length);
         _highlightTimer.Stop();
+        RefreshTransport();
         UpdateDisplay();
     }
 
@@ -143,8 +221,7 @@ sealed class FlkeyPanel : Control
         else if (!_dawConnected && (status == 0xFA || status == 0xFC))
         {
             int message = status == 0xFA ? PlayMessage : StopMessage;
-            SetButton(message, true);
-            SetButton(message, false);
+            PressTransport(message);
         }
         else
             return;
@@ -188,11 +265,20 @@ sealed class FlkeyPanel : Control
         {
             if (Buttons[i].Message != message)
                 continue;
+            bool pressed = held && !_buttonsHeld[i];
             _buttonsHeld[i] = held;
             if (held && message != 0x0EBF) // Scale reports its enabled state.
                 _buttonHighlightUntil[i] = _inputClock.ElapsedMilliseconds + 150;
             if (!held && _buttonHighlightUntil[i] > _inputClock.ElapsedMilliseconds)
                 _highlightTimer.Start();
+
+            int index = Array.IndexOf(TransportMessages, message);
+            if (index >= 0)
+            {
+                if (pressed && TransportPressed != null)
+                    TransportPressed((TransportButton)index);
+                RefreshTransport();
+            }
             return true;
         }
         return false;
@@ -200,6 +286,7 @@ sealed class FlkeyPanel : Control
 
     void RefreshButtonHighlights()
     {
+        RefreshTransport();
         long now = _inputClock.ElapsedMilliseconds;
         for (int i = 0; i < Buttons.Length; i++)
         {
@@ -217,7 +304,18 @@ sealed class FlkeyPanel : Control
     {
         base.OnLayout(e);
         float scale = PanelScale;
-        int left = (int)Math.Round((Width - PanelWidth * scale) / 2 + KeyboardInset * scale);
+        float panelLeft = (Width - PanelWidth * scale) / 2;
+        int left = (int)Math.Round(panelLeft + KeyboardInset * scale);
+        foreach (PanelButton definition in Buttons)
+        {
+            int index = Array.IndexOf(TransportMessages, definition.Message);
+            if (index < 0)
+                continue;
+
+            RectangleF bounds = definition.Bounds;
+            _transportButtons[index].Bounds = Rectangle.Round(new RectangleF(
+                panelLeft + bounds.X * scale, bounds.Y * scale, bounds.Width * scale, bounds.Height * scale));
+        }
         int top = (int)Math.Round(KeyboardTop * scale);
         int bottom = (int)Math.Round(Height - 12 * scale);
         _keys.SetBounds(left, top, Math.Max(0, Width - 2 * left), Math.Max(0, bottom - top));
@@ -257,10 +355,12 @@ sealed class FlkeyPanel : Control
         for (int i = 0; i < Buttons.Length; i++)
         {
             PanelButton button = Buttons[i];
+            if (Array.IndexOf(TransportMessages, button.Message) >= 0)
+                continue;
             bool active = _buttonsHeld[i] || _buttonHighlightUntil[i] > now;
             PaintWell(graphics, button.Bounds, 5, active ? Mint : Recess, active ? Mint : Edge);
             PaintLabel(graphics, button.Label, _buttonFont,
-                active ? Recess : button.Label == "●" ? Color.FromArgb(240, 131, 133) : Ink,
+                active ? Recess : Ink,
                 button.Bounds.X, button.Bounds.Y, button.Bounds.Width, button.Bounds.Height);
         }
 
@@ -357,6 +457,8 @@ sealed class FlkeyPanel : Control
         if (disposing)
         {
             _highlightTimer.Dispose();
+            _transportHints.Dispose();
+            _transportFont.Dispose();
             _labelFont.Dispose();
             _buttonFont.Dispose();
             _displayFont.Dispose();

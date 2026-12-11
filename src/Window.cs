@@ -43,6 +43,7 @@ sealed class PianoWindow : Form
     static readonly Color Muted = Color.FromArgb(166, 181, 202);
     static readonly Color Mint = Color.FromArgb(112, 231, 186);
     readonly Piano _piano;
+    readonly PianoRecording _recording;
     readonly Keyboard _keys = new Keyboard();
     readonly FlkeyPanel _flkeyPanel;
     readonly FlkeyPads _daw = new FlkeyPads();
@@ -78,6 +79,7 @@ sealed class PianoWindow : Form
         ForeColor = Ink;
         Font = new Font("Yu Gothic UI", 10);
         _piano = new Piano();
+        _recording = new PianoRecording(_piano);
 
         Controls.Add(new Label
         {
@@ -117,6 +119,15 @@ sealed class PianoWindow : Form
         _flkeyPanel.SetBounds(26, 116, 1068, 374);
         _flkeyPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(_flkeyPanel);
+        _flkeyPanel.TransportPressed += HandleTransport;
+        _recording.StateChanged += UpdateActivity;
+        _recording.KeyChanged += (note, pressed) =>
+        {
+            if (pressed && !_waitingForLowestKey)
+                _keys.ShowNote(note);
+            UpdateKey(note);
+            UpdateActivity();
+        };
 
         _activity.SetBounds(28, 517, 770, 27);
         _activity.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
@@ -169,6 +180,25 @@ sealed class PianoWindow : Form
         UpdateActivity();
     }
 
+    void HandleTransport(TransportButton button)
+    {
+        if (_gameOpen)
+            return;
+
+        switch (button)
+        {
+            case TransportButton.Record:
+                _recording.Record(_sustain);
+                break;
+            case TransportButton.Play:
+                _recording.Play();
+                break;
+            case TransportButton.Stop:
+                _recording.Stop();
+                break;
+        }
+    }
+
     void ShowGames()
     {
         DialogResult choice;
@@ -202,6 +232,7 @@ sealed class PianoWindow : Form
             return;
 
         _gameOpen = true;
+        _recording.Stop();
         DisconnectPanel();
         try
         {
@@ -391,6 +422,7 @@ sealed class PianoWindow : Form
             int velocity = kind == 0x90 ? value : 0;
             _held[channel, key] = velocity > 0;
             _piano.Note(channel, key, velocity);
+            _recording.Capture(RecordedInput.Note, channel, key, velocity);
             if (velocity > 0)
             {
                 if (_waitingForLowestKey)
@@ -409,10 +441,12 @@ sealed class PianoWindow : Form
         {
             _sustain[channel] = key == 64 && value >= 64;
             _piano.Sustain(channel, _sustain[channel]);
+            _recording.Capture(RecordedInput.Sustain, channel, value: _sustain[channel] ? 1 : 0);
         }
         else if (kind == 0xB0 && (key == 120 || key == 123))
         {
             _piano.Clear(channel, key == 120);
+            _recording.Capture(key == 120 ? RecordedInput.Silence : RecordedInput.ReleaseAll, channel);
             if (key == 120)
                 _sustain[channel] = false;
             for (int note = 0; note < 128; note++)
@@ -434,12 +468,14 @@ sealed class PianoWindow : Form
         _mouseNote = note;
         if (old >= 0)
         {
-            _piano.Note(16, old, 0);
+            _piano.Note(Piano.ScreenChannel, old, 0);
+            _recording.Capture(RecordedInput.Note, Piano.ScreenChannel, old, 0);
             UpdateKey(old);
         }
         if (note >= 0)
         {
-            _piano.Note(16, note, 92);
+            _piano.Note(Piano.ScreenChannel, note, 92);
+            _recording.Capture(RecordedInput.Note, Piano.ScreenChannel, note, 92);
             UpdateKey(note);
             _lastNote = note;
             _lastVelocity = 92;
@@ -449,7 +485,7 @@ sealed class PianoWindow : Form
 
     void UpdateKey(int note)
     {
-        bool on = note == _mouseNote;
+        bool on = note == _mouseNote || _recording.IsKeyHeld(note);
         for (int channel = 0; channel < 16 && !on; channel++)
             on = _held[channel, note];
         _keys.SetKey(note, on);
@@ -461,7 +497,23 @@ sealed class PianoWindow : Form
             Keyboard.NoteName(_lastNote) + "   ·   MIDI " + _lastNote + "   ·   強さ " + _lastVelocity;
         if (Array.Exists(_sustain, down => down))
             text += "   ·   サステイン";
-        _activity.Text = _waitingForLowestKey ? "FLkeyの一番左の白鍵を押してください" : text;
+        if (_waitingForLowestKey)
+            text = "FLkeyの一番左の白鍵を押してください";
+        switch (_recording.State)
+        {
+            case RecordingState.Recording:
+                text = "● 録音中   ·   " + text;
+                break;
+            case RecordingState.Playing:
+                text = "▶ 再生中   ·   " + text;
+                break;
+            default:
+                if (_recording.HasTake)
+                    text = "録音済み   ·   " + text;
+                break;
+        }
+        _activity.Text = text;
+        _flkeyPanel.SetTransportState(_recording.State);
         string range = Keyboard.NoteName(_keys.Low) + " – " + Keyboard.NoteName(_keys.High);
         _range.Text = "表示音域  " + range;
         _flkeyPanel.ShowStatus(_connected, range);
@@ -469,6 +521,7 @@ sealed class PianoWindow : Form
 
     void Clear()
     {
+        _recording.Stop();
         _piano.Clear(-1, true);
         Array.Clear(_held, 0, _held.Length);
         Array.Clear(_sustain, 0, _sustain.Length);
@@ -549,6 +602,7 @@ sealed class PianoWindow : Form
     {
         _monitor.Dispose();
         Disconnect();
+        _recording.Dispose();
         _piano.Dispose();
         base.OnFormClosed(e);
     }
