@@ -19,8 +19,11 @@ static class EntryPoint
         bool verify = args.Length == 2 && args[0] == "--verify";
         try
         {
+            using (Icon appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
             using (PianoWindow window = new PianoWindow(verify ? args[1] : null))
             {
+                if (appIcon != null)
+                    window.Icon = appIcon;
                 Application.Run(window);
                 return window.ExitCode;
             }
@@ -57,6 +60,8 @@ sealed class PianoWindow : Form
     readonly Timer _monitor = new Timer { Interval = 1500 };
     readonly bool[,] _held = new bool[16, 128];
     readonly bool[] _sustain = new bool[16];
+    readonly int[] _pitchBend = new int[16];
+    bool _metronome;
     readonly string _verifyPath;
     IntPtr _midi;
     string _port;
@@ -120,6 +125,8 @@ sealed class PianoWindow : Form
         _flkeyPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(_flkeyPanel);
         _flkeyPanel.TransportPressed += HandleTransport;
+        _flkeyPanel.VolumeChanged += _piano.Volume;
+        _flkeyPanel.TempoChanged += _piano.SetTempo;
         _recording.StateChanged += UpdateActivity;
         _recording.KeyChanged += (note, pressed) =>
         {
@@ -129,26 +136,11 @@ sealed class PianoWindow : Form
             UpdateActivity();
         };
 
-        _activity.SetBounds(28, 517, 770, 27);
+        _activity.SetBounds(28, 517, 1064, 27);
         _activity.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         _activity.ForeColor = Muted;
         _activity.AutoEllipsis = true;
         Controls.Add(_activity);
-
-        Label volumeLabel = new Label { Text = "音量", ForeColor = Muted };
-        volumeLabel.SetBounds(811, 516, 43, 26);
-        volumeLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-        Controls.Add(volumeLabel);
-        TrackBar volume = new TrackBar { Minimum = 0, Maximum = 200, Value = 65, TickStyle = TickStyle.None, AutoSize = false };
-        volume.SetBounds(852, 516, 127, 26);
-        volume.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-        volume.ValueChanged += (sender, args) => _piano.Volume(volume.Value);
-        Controls.Add(volume);
-
-        Button silence = MakeButton("消音", 990, 509, 102);
-        silence.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-        silence.Click += (sender, args) => Clear();
-        Controls.Add(silence);
 
         _monitor.Tick += (sender, args) =>
         {
@@ -188,7 +180,7 @@ sealed class PianoWindow : Form
         switch (button)
         {
             case TransportButton.Record:
-                _recording.Record(_sustain);
+                _recording.Record(_sustain, _pitchBend);
                 break;
             case TransportButton.Play:
                 _recording.Play();
@@ -196,7 +188,17 @@ sealed class PianoWindow : Form
             case TransportButton.Stop:
                 _recording.Stop();
                 break;
+            case TransportButton.Metronome:
+                SetMetronome(!_metronome);
+                break;
         }
+    }
+
+    void SetMetronome(bool enabled)
+    {
+        _metronome = enabled;
+        _piano.SetMetronome(enabled);
+        _flkeyPanel.SetMetronome(enabled);
     }
 
     void ShowGames()
@@ -233,6 +235,7 @@ sealed class PianoWindow : Form
 
         _gameOpen = true;
         _recording.Stop();
+        SetMetronome(false);
         DisconnectPanel();
         try
         {
@@ -437,11 +440,18 @@ sealed class PianoWindow : Form
             }
             UpdateKey(key);
         }
+        else if (kind == 0xE0)
+        {
+            SetPitchBend(channel, ((value << 7) | key) - Piano.PitchCenter);
+            return;
+        }
         else if (kind == 0xB0 && (key == 64 || key == 121))
         {
             _sustain[channel] = key == 64 && value >= 64;
             _piano.Sustain(channel, _sustain[channel]);
             _recording.Capture(RecordedInput.Sustain, channel, value: _sustain[channel] ? 1 : 0);
+            if (key == 121)
+                SetPitchBend(channel, 0);
         }
         else if (kind == 0xB0 && (key == 120 || key == 123))
         {
@@ -458,6 +468,15 @@ sealed class PianoWindow : Form
         else
             return;
         UpdateActivity();
+    }
+
+    void SetPitchBend(int channel, int offset)
+    {
+        if (_pitchBend[channel] == offset)
+            return;
+        _pitchBend[channel] = offset;
+        _piano.PitchBend(channel, offset);
+        _recording.Capture(RecordedInput.PitchBend, channel, value: offset);
     }
 
     void PlayOnScreen(int note)
@@ -525,6 +544,7 @@ sealed class PianoWindow : Form
         _piano.Clear(-1, true);
         Array.Clear(_held, 0, _held.Length);
         Array.Clear(_sustain, 0, _sustain.Length);
+        Array.Clear(_pitchBend, 0, _pitchBend.Length);
         _mouseNote = _lastNote = -1;
         _keys.Clear();
         UpdateActivity();

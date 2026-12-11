@@ -14,6 +14,7 @@ enum RecordedInput
 {
     Note,
     Sustain,
+    PitchBend,
     ReleaseAll,
     Silence
 }
@@ -39,7 +40,7 @@ sealed class PianoRecording : IDisposable
     public event Action StateChanged;
     public event Action<int, bool> KeyChanged;
 
-    public void Record(bool[] sustain)
+    public void Record(bool[] sustain, int[] pitchBend)
     {
         if (State == RecordingState.Recording)
         {
@@ -51,8 +52,12 @@ sealed class PianoRecording : IDisposable
         _take.Clear();
         HasTake = false;
         for (int channel = 0; channel < sustain.Length; channel++)
+        {
             if (sustain[channel])
                 _take.Add(new Input(0, RecordedInput.Sustain, channel, 0, 1));
+            if (pitchBend[channel] != 0)
+                _take.Add(new Input(0, RecordedInput.PitchBend, channel, 0, pitchBend[channel]));
+        }
         _clock.Restart();
         SetState(RecordingState.Recording);
     }
@@ -126,6 +131,9 @@ sealed class PianoRecording : IDisposable
             case RecordedInput.Sustain:
                 _piano.Sustain(channel, input.Value != 0);
                 break;
+            case RecordedInput.PitchBend:
+                _piano.PitchBend(channel, input.Value);
+                break;
             default:
                 _piano.Clear(channel, input.Kind == RecordedInput.Silence);
                 ReleaseKeys(input.Channel);
@@ -148,6 +156,8 @@ sealed class PianoRecording : IDisposable
             int playbackChannel = Piano.PlaybackChannelStart + channel;
             _piano.Sustain(playbackChannel, false);
             _piano.Clear(playbackChannel, immediate);
+            if (immediate)
+                _piano.PitchBend(playbackChannel, 0);
             ReleaseKeys(channel);
         }
     }

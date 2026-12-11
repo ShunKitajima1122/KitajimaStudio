@@ -9,7 +9,8 @@ enum TransportButton
 {
     Play,
     Stop,
-    Record
+    Record,
+    Metronome
 }
 
 sealed class FlkeyPanel : Control
@@ -21,12 +22,13 @@ sealed class FlkeyPanel : Control
     const int PadStart = 468;
     const int PadStep = 52;
     const int PadColumns = FlkeyPads.Count / 2;
-    const int PitchCenter = 8192;
     const int MidiMax = 127;
+    const int MaximumVolume = 200;
     const int PlayMessage = 0x73BF;
     const int StopMessage = 0x74BF;
     const int RecordMessage = 0x75BF;
-    static readonly int[] TransportMessages = { PlayMessage, StopMessage, RecordMessage };
+    const int MetronomeMessage = 0x4BBF;
+    static readonly int[] TransportMessages = { PlayMessage, StopMessage, RecordMessage, MetronomeMessage };
     static readonly Color Surface = Color.FromArgb(29, 38, 52);
     static readonly Color Edge = Color.FromArgb(57, 73, 94);
     static readonly Color Recess = Color.FromArgb(15, 21, 30);
@@ -58,7 +60,7 @@ sealed class FlkeyPanel : Control
         new PanelButton(882, 100, "▲\nChannel\nRack", 46, message: 0x68B0),
         new PanelButton(882, 152, "Channel\nRack\n▼", 46, message: 0x69B0),
         new PanelButton(957, 146, "Quantise", message: 0x4ABF),
-        new PanelButton(1010, 146, "Metronome", message: 0x4BBF),
+        new PanelButton(1010, 146, "Metro", message: MetronomeMessage),
         new PanelButton(1063, 146, "Undo", message: 0x4CBF),
         new PanelButton(1116, 146, "Redo", message: 0x4DBF),
         new PanelButton(957, 179, "▶", message: PlayMessage),
@@ -73,15 +75,23 @@ sealed class FlkeyPanel : Control
     readonly Keyboard _keys;
     readonly Button[] _transportButtons = new Button[TransportMessages.Length];
     readonly Font _transportFont = new Font("Segoe UI Symbol", 8f);
+    readonly Font _metronomeFont = new Font("Segoe UI", 6.5f);
     readonly ToolTip _transportHints = new ToolTip();
     RecordingState _transportState;
+    bool _metronome;
+    int _volumePosition = (Piano.DefaultVolume * MidiMax + MaximumVolume / 2) / MaximumVolume;
+    int _tempoPosition = ((Piano.DefaultTempo - Piano.MinimumTempo) * MidiMax +
+        (Piano.MaximumTempo - Piano.MinimumTempo) / 2) / (Piano.MaximumTempo - Piano.MinimumTempo);
+    int _draggedKnob = -1;
+    int _dragStartY;
+    int _dragStartValue;
     readonly bool[] _padsHeld = new bool[FlkeyPads.Count];
     readonly int?[] _knobs = new int?[PadColumns];
     readonly bool[] _buttonsHeld = new bool[Buttons.Length];
     readonly long[] _buttonHighlightUntil = new long[Buttons.Length];
     readonly Stopwatch _inputClock = Stopwatch.StartNew();
     readonly Timer _highlightTimer = new Timer { Interval = 40 };
-    int _pitch = PitchCenter;
+    int _pitch = Piano.PitchCenter;
     int _modulation;
     int _padLayout = FlkeyPads.PadLayout;
     string _deviceStatus;
@@ -96,7 +106,7 @@ sealed class FlkeyPanel : Control
         DoubleBuffered = true;
         ResizeRedraw = true;
         AccessibleName = "FLkey 37 コントロールパネル";
-        string[] labels = { "再生", "停止", "録音" };
+        string[] labels = { "再生", "停止", "録音", "メトロノーム" };
         for (int i = 0; i < Buttons.Length; i++)
         {
             PanelButton definition = Buttons[i];
@@ -107,7 +117,7 @@ sealed class FlkeyPanel : Control
             Button button = new Button
             {
                 Text = definition.Label,
-                Font = _transportFont,
+                Font = index == (int)TransportButton.Metronome ? _metronomeFont : _transportFont,
                 UseCompatibleTextRendering = true,
                 AccessibleName = labels[index],
                 FlatStyle = FlatStyle.Flat,
@@ -129,6 +139,18 @@ sealed class FlkeyPanel : Control
     }
 
     public event Action<TransportButton> TransportPressed;
+    public event Action<int> VolumeChanged;
+    public event Action<int> TempoChanged;
+
+    int VolumePercent { get { return (_volumePosition * MaximumVolume + MidiMax / 2) / MidiMax; } }
+    int Tempo { get { return Piano.MinimumTempo +
+        (_tempoPosition * (Piano.MaximumTempo - Piano.MinimumTempo) + MidiMax / 2) / MidiMax; } }
+
+    public void SetMetronome(bool enabled)
+    {
+        _metronome = enabled;
+        RefreshTransport();
+    }
 
     public void SetTransportState(RecordingState state)
     {
@@ -156,7 +178,8 @@ sealed class FlkeyPanel : Control
             bool recording = index == (int)TransportButton.Record;
             bool active = _buttonsHeld[i] || _buttonHighlightUntil[i] > now ||
                 (recording && _transportState == RecordingState.Recording) ||
-                (index == (int)TransportButton.Play && _transportState == RecordingState.Playing);
+                (index == (int)TransportButton.Play && _transportState == RecordingState.Playing) ||
+                (index == (int)TransportButton.Metronome && _metronome);
             Color accent = recording ? Color.FromArgb(240, 131, 133) : Mint;
             Button button = _transportButtons[index];
             button.BackColor = active ? accent : Color.FromArgb(39, 54, 72);
@@ -197,7 +220,7 @@ sealed class FlkeyPanel : Control
 
     public void ResetWheels()
     {
-        _pitch = PitchCenter;
+        _pitch = Piano.PitchCenter;
         _modulation = 0;
         Invalidate();
     }
@@ -218,6 +241,8 @@ sealed class FlkeyPanel : Control
             _pitch = (value << 7) | controller;
         else if ((status & 0xF0) == 0xB0 && controller == 1)
             _modulation = value;
+        else if ((status & 0xF0) == 0xB0 && controller == 121)
+            ResetWheels();
         else if (!_dawConnected && (status == 0xFA || status == 0xFC))
         {
             int message = status == 0xFA ? PlayMessage : StopMessage;
@@ -253,10 +278,88 @@ sealed class FlkeyPanel : Control
             _padsHeld[pad] = kind == 0x90 && value > 0;
         }
         else if ((packed & 0xFF) == 0xBF && controller >= 0x15 && controller < 0x15 + _knobs.Length)
-            _knobs[controller - 0x15] = value;
+            SetKnob(controller - 0x15, value);
         else if (!SetButton(message, value > 0))
             return;
         Invalidate();
+    }
+
+    void SetKnob(int index, int value)
+    {
+        _knobs[index] = value;
+        if (index == 0)
+        {
+            _volumePosition = value;
+            if (VolumeChanged != null)
+                VolumeChanged(VolumePercent);
+        }
+        else if (index == 1)
+        {
+            _tempoPosition = value;
+            if (TempoChanged != null)
+                TempoChanged(Tempo);
+        }
+    }
+
+    int KnobAt(Point point)
+    {
+        float scale = PanelScale;
+        if (scale <= 0)
+            return -1;
+
+        float x = (point.X - (Width - PanelWidth * scale) / 2) / scale;
+        float y = point.Y / scale;
+        if (y < 30 || y > 73)
+            return -1;
+
+        for (int index = 0; index < 2; index++)
+            if (Math.Abs(x - (PadStart + PadStep * index + 23)) <= 21)
+                return index;
+        return -1;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+        _draggedKnob = KnobAt(e.Location);
+        if (_draggedKnob < 0)
+            return;
+
+        _dragStartY = e.Y;
+        _dragStartValue = _draggedKnob == 0 ? _volumePosition : _tempoPosition;
+        Capture = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_draggedKnob < 0)
+        {
+            Cursor = KnobAt(e.Location) >= 0 ? Cursors.SizeNS : Cursors.Default;
+            return;
+        }
+
+        int value = Math.Max(0, Math.Min(MidiMax, _dragStartValue + (_dragStartY - e.Y)));
+        if (_knobs[_draggedKnob] == value)
+            return;
+        SetKnob(_draggedKnob, value);
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Left && _draggedKnob >= 0)
+            Capture = false;
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture)
+            _draggedKnob = -1;
     }
 
     bool SetButton(int message, bool held)
@@ -339,7 +442,7 @@ sealed class FlkeyPanel : Control
         PaintWell(graphics, new RectangleF(KeyboardInset - 4, KeyboardTop - 4,
             PanelWidth - 2 * KeyboardInset + 8, Height / scale - KeyboardTop - 4), 5, Recess, Edge);
 
-        PaintWheel(graphics, 31, "Pitch", _pitch / 16383f, _pitch != PitchCenter);
+        PaintWheel(graphics, 31, "Pitch", _pitch / 16383f, _pitch != Piano.PitchCenter);
         PaintWheel(graphics, 104, "Modulation", _modulation / (float)MidiMax, _modulation != 0);
         PaintLabel(graphics, "Scale/Root", _buttonFont, Muted, 184, 77, 48, 16);
         PaintLabel(graphics, "Octave", _buttonFont, Muted, 184, 160, 48, 18);
@@ -377,8 +480,10 @@ sealed class FlkeyPanel : Control
             PaintPad(graphics, x, 100, accent, _padsHeld[column]);
             PaintPad(graphics, x, 152, accent, _padsHeld[column + PadColumns]);
         }
+        PaintLabel(graphics, "Vol " + VolumePercent + "%", _buttonFont, Ink, PadStart - 1, 62, 48, 14);
+        PaintLabel(graphics, Tempo + " BPM", _buttonFont, Ink, PadStart + PadStep - 1, 62, 48, 14);
         string potLabel = _dawConnected && receivedKnobs < _knobs.Length
-            ? "Knobs  ·  " + receivedKnobs + "/" + _knobs.Length + " received"
+            ? "Knob positions  ·  " + receivedKnobs + "/" + _knobs.Length
             : "Pot Mode";
         PaintLabel(graphics, potLabel, _buttonFont, Muted, PadStart, 75, 410, 20);
         PaintLabel(graphics, _dawConnected && _padLayout == FlkeyPads.PadLayout ? "Channel Rack" : "Pad Mode", _buttonFont, Muted, PadStart, 198, 410, 20);
@@ -459,6 +564,7 @@ sealed class FlkeyPanel : Control
             _highlightTimer.Dispose();
             _transportHints.Dispose();
             _transportFont.Dispose();
+            _metronomeFont.Dispose();
             _labelFont.Dispose();
             _buttonFont.Dispose();
             _displayFont.Dispose();

@@ -118,6 +118,13 @@ sealed class Piano : IDisposable
 {
     const int Rate = 44100;
     const int CountInKickNote = 128;
+    public const int PitchCenter = 8192;
+    public const int DefaultVolume = 65;
+    public const int DefaultTempo = 120;
+    public const int MinimumTempo = 40;
+    public const int MaximumTempo = 240;
+    static readonly double[] MetronomeAccent = CreateMetronomeClick(1600);
+    static readonly double[] MetronomeTick = CreateMetronomeClick(1050);
     static readonly PianoSample CountInKick = CreateCountInKick();
     const int Frames = 441; // 10 ms per buffer at 44.1 kHz.
     const int BufferCount = 7;
@@ -129,7 +136,9 @@ sealed class Piano : IDisposable
     public const int LiveChannelCount = ScreenChannel + 1;
     public const int PadGameChannel = LiveChannelCount;
     public const int PlaybackChannelStart = PadGameChannel + 1;
-    readonly bool[] _pedal = new bool[PlaybackChannelStart + LiveChannelCount];
+    const int ChannelCount = PlaybackChannelStart + LiveChannelCount;
+    readonly bool[] _pedal = new bool[ChannelCount];
+    readonly double[] _pitchBend = new double[ChannelCount];
     readonly ManualResetEvent _ready = new ManualResetEvent(false);
     readonly IntPtr[] _headers = new IntPtr[BufferCount];
     readonly IntPtr[] _data = new IntPtr[BufferCount];
@@ -142,7 +151,13 @@ sealed class Piano : IDisposable
     volatile bool _stop;
     public volatile string Error;
     public volatile int Peak;
-    double _volume = 0.65;
+    double _volume = DefaultVolume / 100.0;
+    bool _metronome;
+    int _tempo = DefaultTempo;
+    int _beat;
+    double _framesUntilBeat;
+    double[] _metronomeClick = MetronomeAccent;
+    int _clickFrame;
 
     sealed class Voice
     {
@@ -197,6 +212,32 @@ sealed class Piano : IDisposable
             _volume = percent / 100.0;
     }
 
+    public void PitchBend(int channel, int offset)
+    {
+        double semitones = 2.0 * offset / (offset > 0 ? PitchCenter - 1 : PitchCenter);
+        lock (_gate)
+            _pitchBend[channel] = Math.Pow(2, semitones / 12) - 1;
+    }
+
+    public void SetMetronome(bool enabled)
+    {
+        lock (_gate)
+        {
+            _metronome = enabled;
+            _beat = 0;
+            _framesUntilBeat = 0;
+        }
+    }
+
+    public void SetTempo(int bpm)
+    {
+        lock (_gate)
+        {
+            _framesUntilBeat *= _tempo / (double)bpm;
+            _tempo = bpm;
+        }
+    }
+
     public void Note(int channel, int note, int velocity, int holdMilliseconds = 0)
     {
         PlaySample(channel, note, velocity, holdMilliseconds, velocity == 0 ? null : _keys[note]);
@@ -242,6 +283,37 @@ sealed class Piano : IDisposable
         return new PianoSample { Data = data, Rate = Rate, Root = CountInKickNote };
     }
 
+    static double[] CreateMetronomeClick(double frequency)
+    {
+        double[] click = new double[Rate * 35 / 1000];
+        for (int i = 0; i < click.Length; i++)
+        {
+            double time = i / (double)Rate;
+            double attack = Math.Min(1, time / .001);
+            click[i] = 10000 * Math.Sin(2 * Math.PI * frequency * time) *
+                attack * Math.Exp(-170 * time);
+        }
+        return click;
+    }
+
+    void RenderMetronome()
+    {
+        double beatFrames = Rate * 60.0 / _tempo;
+        for (int frame = 0; frame < Frames; frame++)
+        {
+            if (_framesUntilBeat <= 0)
+            {
+                _metronomeClick = _beat == 0 ? MetronomeAccent : MetronomeTick;
+                _beat = (_beat + 1) % 4;
+                _clickFrame = 0;
+                _framesUntilBeat += beatFrames;
+            }
+            if (_clickFrame < _metronomeClick.Length)
+                _mix[frame] += _metronomeClick[_clickFrame++];
+            _framesUntilBeat--;
+        }
+    }
+
     public void Sustain(int channel, bool down)
     {
         lock (_gate)
@@ -259,7 +331,10 @@ sealed class Piano : IDisposable
                     if (channel < 0 || voice.Channel == channel)
                         voice.Held = false;
             if (channel < 0)
+            {
                 Array.Clear(_pedal, 0, _pedal.Length);
+                Array.Clear(_pitchBend, 0, _pitchBend.Length);
+            }
             else if (immediate)
                 _pedal[channel] = false;
         }
@@ -274,6 +349,8 @@ sealed class Piano : IDisposable
         lock (_gate)
         {
             volume = _volume;
+            if (_metronome)
+                RenderMetronome();
             for (int v = _voices.Count - 1; v >= 0; v--)
             {
                 Voice voice = _voices[v];
@@ -281,6 +358,7 @@ sealed class Piano : IDisposable
                 int releaseFrame = Frames;
                 if (!_pedal[voice.Channel])
                     releaseFrame = voice.Held ? Math.Max(0, voice.HeldFrames - voice.Age) : 0;
+                double step = voice.Step * (1 + _pitchBend[voice.Channel]);
                 double naturalDecay = Math.Exp(-(0.4 + voice.Note * voice.Note * .00018) / Rate);
                 for (int frame = 0; frame < Frames; frame++)
                 {
@@ -295,7 +373,7 @@ sealed class Piano : IDisposable
                     double wave = sample.Data[index] + (sample.Data[next] - sample.Data[index]) * fraction;
                     double attack = Math.Min(1, voice.Age++ / 66.0);
                     _mix[frame] += wave * attack * voice.Level * voice.Release;
-                    voice.Position += voice.Step;
+                    voice.Position += step;
                     if (sample.LoopEnd > 0 && voice.Position >= sample.LoopEnd)
                         voice.Position = sample.LoopStart +
                             (voice.Position - sample.LoopEnd) % (sample.LoopEnd - sample.LoopStart);
