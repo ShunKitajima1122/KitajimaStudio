@@ -264,15 +264,23 @@ sealed class FlkeyPanel : Control
                 button.Bounds.X, button.Bounds.Y, button.Bounds.Width, button.Bounds.Height);
         }
 
+        int receivedKnobs = 0;
         for (int column = 0; column < PadColumns; column++)
         {
             int x = PadStart + PadStep * column;
-            PaintKnob(graphics, x + 23, _knobs[column]);
+            int? knob = _knobs[column];
+            PaintKnob(graphics, x + 23, knob);
+            if (knob.HasValue)
+                receivedKnobs++;
+
             Color accent = PadAccents[column / 2];
-            PaintPad(graphics, x, 100, accent, _padsHeld[column + PadColumns]);
-            PaintPad(graphics, x, 152, accent, _padsHeld[column]);
+            PaintPad(graphics, x, 100, accent, _padsHeld[column]);
+            PaintPad(graphics, x, 152, accent, _padsHeld[column + PadColumns]);
         }
-        PaintLabel(graphics, "Pot Mode", _buttonFont, Muted, PadStart, 75, 410, 20);
+        string potLabel = _dawConnected && receivedKnobs < _knobs.Length
+            ? "Knobs  ·  " + receivedKnobs + "/" + _knobs.Length + " received"
+            : "Pot Mode";
+        PaintLabel(graphics, potLabel, _buttonFont, Muted, PadStart, 75, 410, 20);
         PaintLabel(graphics, _dawConnected && _padLayout == FlkeyPads.PadLayout ? "Channel Rack" : "Pad Mode", _buttonFont, Muted, PadStart, 198, 410, 20);
         graphics.Restore(state);
     }
@@ -293,15 +301,19 @@ sealed class FlkeyPanel : Control
     {
         using (SolidBrush fill = new SolidBrush(Recess))
         using (Pen rim = new Pen(Edge))
-        using (Pen position = new Pen(value.HasValue ? Mint : Muted, 2))
         {
             graphics.FillEllipse(fill, center - 15, 33, 30, 30);
             graphics.DrawEllipse(rim, center - 15, 33, 30, 30);
-            double angle = (135 + 270 * value.GetValueOrDefault(64) / (double)MidiMax) * Math.PI / 180;
-            float x = (float)Math.Cos(angle);
-            float y = (float)Math.Sin(angle);
-            graphics.DrawLine(position, center + 4 * x, 48 + 4 * y, center + 11 * x, 48 + 11 * y);
         }
+
+        if (!value.HasValue)
+            return;
+
+        double angle = (135 + 270 * value.Value / (double)MidiMax) * Math.PI / 180;
+        float x = (float)Math.Cos(angle);
+        float y = (float)Math.Sin(angle);
+        using (Pen position = new Pen(Mint, 2))
+            graphics.DrawLine(position, center + 4 * x, 48 + 4 * y, center + 11 * x, 48 + 11 * y);
     }
 
     static void PaintPad(Graphics graphics, int x, int y, Color accent, bool held)
