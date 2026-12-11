@@ -67,6 +67,7 @@ sealed class PianoWindow : Form
     readonly int[] _pitchBend = new int[16];
     readonly int[] _reverb = new int[Piano.LiveChannelCount];
     int _instrument;
+    int _keyboardChannel;
     bool _metronome;
     readonly string _verifyPath;
     IntPtr _midi;
@@ -132,6 +133,7 @@ sealed class PianoWindow : Form
         Controls.Add(_flkeyPanel);
         _flkeyPanel.TransportPressed += HandleTransport;
         _flkeyPanel.VolumeChanged += _piano.Volume;
+        _flkeyPanel.ModulationChanged += value => ApplyModulation(_keyboardChannel, value);
         _flkeyPanel.TempoChanged += tempo =>
         {
             _recording.SetTempo(tempo);
@@ -570,6 +572,11 @@ sealed class PianoWindow : Form
         {
             int velocity = kind == 0x90 ? value : 0;
             _held[channel, key] = velocity > 0;
+            if (velocity > 0)
+            {
+                _keyboardChannel = channel;
+                SetReverb(channel, _reverb[Piano.ScreenChannel]);
+            }
             _piano.Note(channel, key, velocity, instrument: _instrument);
             _recording.Capture(RecordedInput.Note, channel, key, velocity, _instrument);
             if (velocity > 0)
@@ -593,8 +600,8 @@ sealed class PianoWindow : Form
         }
         else if (kind == 0xB0 && key == 1)
         {
-            SetReverb(channel, value);
-            SetReverb(Piano.ScreenChannel, value);
+            _keyboardChannel = channel;
+            ApplyModulation(channel, value);
             return;
         }
         else if (kind == 0xB0 && (key == 64 || key == 121))
@@ -605,8 +612,7 @@ sealed class PianoWindow : Form
             if (key == 121)
             {
                 SetPitchBend(channel, 0);
-                SetReverb(channel, 0);
-                SetReverb(Piano.ScreenChannel, 0);
+                ApplyModulation(channel, 0);
             }
         }
         else if (kind == 0xB0 && (key == 120 || key == 123))
@@ -633,6 +639,13 @@ sealed class PianoWindow : Form
         _pitchBend[channel] = offset;
         _piano.PitchBend(channel, offset);
         _recording.Capture(RecordedInput.PitchBend, channel, value: offset);
+    }
+
+    void ApplyModulation(int channel, int value)
+    {
+        SetReverb(channel, value);
+        SetReverb(Piano.ScreenChannel, value);
+        _flkeyPanel.ShowModulation(value);
     }
 
     void SetReverb(int channel, int value)
@@ -712,6 +725,8 @@ sealed class PianoWindow : Form
         Array.Clear(_sustain, 0, _sustain.Length);
         Array.Clear(_pitchBend, 0, _pitchBend.Length);
         Array.Clear(_reverb, 0, _reverb.Length);
+        _keyboardChannel = 0;
+        _flkeyPanel.ShowModulation(0);
         _mouseNote = _lastNote = -1;
         _keys.Clear();
         UpdateActivity();

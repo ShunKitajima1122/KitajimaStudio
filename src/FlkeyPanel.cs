@@ -23,6 +23,11 @@ sealed class FlkeyPanel : Control
     const int PadStep = 52;
     const int PadColumns = FlkeyPads.Count / 2;
     const int MidiMax = 127;
+    const int WheelTop = 53;
+    const int WheelWidth = 37;
+    const int WheelHeight = 132;
+    const int WheelInset = 19;
+    const int ModulationX = 104;
     const int MaximumVolume = 200;
     const int PlayMessage = 0x73BF;
     const int StopMessage = 0x74BF;
@@ -86,6 +91,7 @@ sealed class FlkeyPanel : Control
     int _instrument;
     readonly int?[] _hardwareKnobs = new int?[2];
     int _draggedKnob = -1;
+    bool _draggingModulation;
     int _dragStartY;
     int _dragStartValue;
     readonly bool[] _padsHeld = new bool[FlkeyPads.Count];
@@ -144,6 +150,7 @@ sealed class FlkeyPanel : Control
     public event Action<TransportButton> TransportPressed;
     public event Action<int> VolumeChanged;
     public event Action<int> TempoChanged;
+    public event Action<int> ModulationChanged;
 
     public event Action<int> InstrumentSelected;
 
@@ -232,6 +239,14 @@ sealed class FlkeyPanel : Control
         UpdateDisplay();
     }
 
+    public void ShowModulation(int value)
+    {
+        if (_modulation == value)
+            return;
+        _modulation = value;
+        Invalidate();
+    }
+
     public void ResetWheels()
     {
         _pitch = Piano.PitchCenter;
@@ -253,8 +268,6 @@ sealed class FlkeyPanel : Control
         int value = (packed >> 16) & MidiMax;
         if ((status & 0xF0) == 0xE0)
             _pitch = (value << 7) | controller;
-        else if ((status & 0xF0) == 0xB0 && controller == 1)
-            _modulation = value;
         else if ((status & 0xF0) == 0xB0 && controller == 121)
             ResetWheels();
         else if (!_dawConnected && (status == 0xFA || status == 0xFC))
@@ -372,6 +385,29 @@ sealed class FlkeyPanel : Control
         return column < PadColumns && x - column * PadStep < 46 ? row * PadColumns + column : -1;
     }
 
+    bool IsOverModulation(Point point)
+    {
+        float scale = PanelScale;
+        return scale > 0 && new RectangleF(ModulationX, WheelTop, WheelWidth, WheelHeight)
+            .Contains(PanelX(point), point.Y / scale);
+    }
+
+    void DragModulation(int y)
+    {
+        float scale = PanelScale;
+        if (scale <= 0)
+            return;
+
+        float position = (WheelTop + WheelHeight - WheelInset - y / scale) / (WheelHeight - 2 * WheelInset);
+        int value = Math.Max(0, Math.Min(MidiMax, (int)Math.Round(position * MidiMax)));
+        if (value == _modulation)
+            return;
+
+        ShowModulation(value);
+        if (ModulationChanged != null)
+            ModulationChanged(value);
+    }
+
     int KnobAt(Point point)
     {
         float scale = PanelScale;
@@ -394,6 +430,14 @@ sealed class FlkeyPanel : Control
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left)
             return;
+        if (IsOverModulation(e.Location))
+        {
+            _draggingModulation = true;
+            Capture = true;
+            DragModulation(e.Y);
+            return;
+        }
+
         int pad = PadAt(e.Location);
         if (pad >= 0)
         {
@@ -415,10 +459,15 @@ sealed class FlkeyPanel : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_draggingModulation)
+        {
+            DragModulation(e.Y);
+            return;
+        }
         if (_draggedKnob < 0)
         {
             int knob = KnobAt(e.Location);
-            Cursor = knob == 0 || (knob == 1 && !_tempoLocked) ? Cursors.SizeNS :
+            Cursor = IsOverModulation(e.Location) || knob == 0 || (knob == 1 && !_tempoLocked) ? Cursors.SizeNS :
                 PadAt(e.Location) >= 0 ? Cursors.Hand : Cursors.Default;
             return;
         }
@@ -437,7 +486,7 @@ sealed class FlkeyPanel : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (e.Button == MouseButtons.Left && _draggedKnob >= 0)
+        if (e.Button == MouseButtons.Left && (_draggedKnob >= 0 || _draggingModulation))
             Capture = false;
     }
 
@@ -445,7 +494,10 @@ sealed class FlkeyPanel : Control
     {
         base.OnMouseCaptureChanged(e);
         if (!Capture)
+        {
             _draggedKnob = -1;
+            _draggingModulation = false;
+        }
     }
 
     bool SetButton(int message, bool held)
@@ -531,7 +583,9 @@ sealed class FlkeyPanel : Control
             PanelWidth - 2 * KeyboardInset + 8, Height / scale - KeyboardTop - 4), 5, Recess, Edge);
 
         PaintWheel(graphics, 31, "Pitch", _pitch / 16383f, _pitch != Piano.PitchCenter);
-        PaintWheel(graphics, 104, "Mod / Reverb", _modulation / (float)MidiMax, _modulation != 0);
+        PaintWheel(graphics, ModulationX, "Modulation", _modulation / (float)MidiMax, _modulation != 0);
+        int reverbPercent = (_modulation * 100 + MidiMax / 2) / MidiMax;
+        PaintLabel(graphics, "Reverb " + reverbPercent + "%", _buttonFont, Ink, ModulationX - 11, 202, 59, 16);
         PaintLabel(graphics, "Scale/Root", _buttonFont, Muted, 184, 77, 48, 16);
         PaintLabel(graphics, "Octave", _buttonFont, Muted, 184, 160, 48, 18);
         PaintLabel(graphics, "Page", _buttonFont, Muted, 278, 125, 102, 20);
@@ -580,10 +634,10 @@ sealed class FlkeyPanel : Control
 
     void PaintWheel(Graphics graphics, int x, string label, float position, bool active)
     {
-        RectangleF slot = new RectangleF(x, 53, 37, 132);
+        RectangleF slot = new RectangleF(x, WheelTop, WheelWidth, WheelHeight);
         PaintWell(graphics, slot, 8, Recess, Edge);
         PaintWell(graphics, RectangleF.Inflate(slot, -7, -8), 5, Surface, Edge);
-        float gripY = slot.Bottom - 19 - position * (slot.Height - 38);
+        float gripY = slot.Bottom - WheelInset - position * (slot.Height - 2 * WheelInset);
         using (Pen grip = new Pen(active ? Mint : Muted, 1.5f))
             for (int offset = -10; offset <= 10; offset += 5)
                 graphics.DrawLine(grip, x + 12, gripY + offset, x + 25, gripY + offset);
