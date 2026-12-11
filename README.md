@@ -16,7 +16,7 @@ Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッ�
 
 ### ピッチとメトロノーム
 
-本体のPitchホイールを動かすと、鳴っている音も含めて上下2半音の範囲で音程が変わります。本体のModulationホイールを上げるか、画面のModulationホイールを上へドラッグすると、洞窟のように左右へ広がる残響が強くなります。画面の「Reverb」に残響量を表示します。最下部まで戻すと新しい残響が加わらなくなり、残っている響きは自然に消えていきます。「Metronome」ボタン（画面では「Metro」）でメトロノームをオン・オフできます。初期値は120 BPMで、左から2つ目のノブで40〜240 BPMに調整できます。4拍ごとに1拍目を高い音で鳴らします。
+本体のPitchホイールを動かすと、鳴っている音も含めて上下2半音の範囲で音程が変わります。本体または画面のModulationホイールで、ホールリバーブの量を0〜200%に調整できます。ホイールの中央が100%、最上部が200%で、画面の「Reverb」に現在値を表示します。最下部まで戻すと新しい残響が加わらなくなり、残っている響きは自然に消えていきます。「Metronome」ボタン（画面では「Metro」）でメトロノームをオン・オフできます。初期値は120 BPMで、左から2つ目のノブで40〜240 BPMに調整できます。4拍ごとに1拍目を高い音で鳴らします。
 
 ### 録音と再生
 
@@ -86,7 +86,7 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\KitajimaStudio.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\CavernReverb.cs src\PianoRecording.cs src\RecordingTake.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\KitajimaStudio.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\HallReverb.cs src\PianoRecording.cs src\RecordingTake.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\KitajimaStudio.exe
 ```

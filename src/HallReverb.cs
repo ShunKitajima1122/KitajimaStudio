@@ -1,23 +1,40 @@
 ﻿using System;
 
-sealed class CavernReverb
+sealed class HallReverb
 {
-    const int Lines = 8;
-    const double DecaySeconds = 2.7;
-    static readonly int[] DelaySamples = { 1327, 1613, 1877, 2131, 2399, 2693, 2969, 3253 };
-    readonly FeedbackLine[] _lines = new FeedbackLine[Lines];
-    readonly Diffuser[] _diffusers = { new Diffuser(167, .64), new Diffuser(293, -.60), new Diffuser(421, .55) };
+    const double DecaySeconds = 3.4;
+    static readonly int[] DelaySamples =
+    {
+        1103, 1237, 1399, 1543, 1697, 1871, 2029, 2203,
+        2351, 2539, 2741, 2939, 3137, 3359, 3583, 3821
+    };
+    static readonly int[] LeftSigns =
+    {
+        1, 1, -1, -1, 1, 1, -1, -1, -1, -1, 1, 1, -1, -1, 1, 1
+    };
+    static readonly int[] RightSigns =
+    {
+        1, -1, -1, 1, -1, 1, 1, -1, 1, -1, -1, 1, -1, 1, 1, -1
+    };
+    readonly FeedbackLine[] _lines = new FeedbackLine[DelaySamples.Length];
+    readonly Diffuser[] _diffusers =
+    {
+        new Diffuser(149, .66), new Diffuser(233, -.61),
+        new Diffuser(347, .56), new Diffuser(503, -.50)
+    };
+    readonly double[] _predelay;
     readonly double[] _send;
-    readonly double[] _out = new double[Lines];
+    readonly double[] _out = new double[DelaySamples.Length];
     readonly int _tailLength;
-    int _tailFrames;
+    int _tailFrames, _predelayIndex;
     bool _fed;
     double _inputLow, _leftLow, _rightLow;
 
-    public CavernReverb(int sampleRate, int blockSize)
+    public HallReverb(int sampleRate, int blockSize)
     {
         _send = new double[blockSize];
-        _tailLength = sampleRate * 5;
+        _predelay = new double[sampleRate * 18 / 1000];
+        _tailLength = sampleRate * 6;
         for (int i = 0; i < _lines.Length; i++)
             _lines[i] = new FeedbackLine(DelaySamples[i], sampleRate);
     }
@@ -37,30 +54,33 @@ sealed class CavernReverb
 
         for (int frame = 0; frame < _send.Length; frame++)
         {
-            double input = _send[frame];
+            double input = _predelay[_predelayIndex];
+            _predelay[_predelayIndex] = _send[frame];
+            if (++_predelayIndex == _predelay.Length)
+                _predelayIndex = 0;
             _send[frame] = 0;
-            _inputLow += .017 * (input - _inputLow);
+            _inputLow += .012 * (input - _inputLow);
             input -= _inputLow;
             foreach (Diffuser diffuser in _diffusers)
                 input = diffuser.Process(input);
 
-            double sum = 0;
+            double sum = 0, leftReflection = 0, rightReflection = 0;
             for (int i = 0; i < _lines.Length; i++)
             {
-                _out[i] = _lines[i].Read();
-                sum += _out[i];
+                double reflection = _out[i] = _lines[i].Read();
+                sum += reflection;
+                leftReflection += reflection * LeftSigns[i];
+                rightReflection += reflection * RightSigns[i];
             }
-            // The Householder feedback matrix scatters each return into all eight delays.
-            double reflected = 2 * sum / Lines;
+            // The Householder feedback matrix scatters each return into the other delays.
+            double reflected = 2 * sum / _lines.Length;
             for (int i = 0; i < _lines.Length; i++)
                 _lines[i].Write((i % 2 == 0 ? input : -input) + reflected - _out[i]);
 
-            double leftReflection = _out[0] + _out[1] - _out[2] - _out[3] + _out[4] + _out[5] - _out[6] - _out[7];
-            double rightReflection = _out[0] - _out[1] - _out[2] + _out[3] + _out[4] - _out[5] - _out[6] + _out[7];
-            _leftLow += .34 * (leftReflection - _leftLow);
-            _rightLow += .34 * (rightReflection - _rightLow);
-            left[frame] += .32 * _leftLow;
-            right[frame] += .32 * _rightLow;
+            _leftLow += .52 * (leftReflection - _leftLow);
+            _rightLow += .52 * (rightReflection - _rightLow);
+            left[frame] += .16 * _leftLow;
+            right[frame] += .16 * _rightLow;
         }
 
         _fed = false;
@@ -72,6 +92,8 @@ sealed class CavernReverb
     public void Clear()
     {
         Array.Clear(_send, 0, _send.Length);
+        Array.Clear(_predelay, 0, _predelay.Length);
+        _predelayIndex = 0;
         foreach (FeedbackLine line in _lines)
             line.Clear();
         foreach (Diffuser diffuser in _diffusers)
@@ -96,7 +118,7 @@ sealed class CavernReverb
 
         public double Read()
         {
-            _low += .23 * (_delay[_index] - _low);
+            _low += .43 * (_delay[_index] - _low);
             return _low;
         }
 

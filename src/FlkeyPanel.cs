@@ -584,8 +584,8 @@ sealed class FlkeyPanel : Control
 
         PaintWheel(graphics, 31, "Pitch", _pitch / 16383f, _pitch != Piano.PitchCenter);
         PaintWheel(graphics, ModulationX, "Modulation", _modulation / (float)MidiMax, _modulation != 0);
-        int reverbPercent = (_modulation * 100 + MidiMax / 2) / MidiMax;
-        PaintLabel(graphics, "Reverb " + reverbPercent + "%", _buttonFont, Ink, ModulationX - 11, 202, 59, 16);
+        int reverbPercent = Piano.ReverbPercent(_modulation);
+        PaintLabel(graphics, "Reverb " + reverbPercent + "%", _buttonFont, Ink, ModulationX - 16, 202, 69, 16);
         PaintLabel(graphics, "Scale/Root", _buttonFont, Muted, 184, 77, 48, 16);
         PaintLabel(graphics, "Octave", _buttonFont, Muted, 184, 160, 48, 18);
         PaintLabel(graphics, "Page", _buttonFont, Muted, 278, 125, 102, 20);

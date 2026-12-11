@@ -176,8 +176,8 @@ sealed class Piano : IDisposable
     public const int PadGameChannel = LiveChannelCount;
     public const int PlaybackChannelStart = PadGameChannel + 1;
     readonly Dictionary<int, ChannelSettings> _channels = new Dictionary<int, ChannelSettings>();
-    readonly CavernReverb _liveReverb = new CavernReverb(Rate, Frames);
-    readonly CavernReverb _playbackReverb = new CavernReverb(Rate, Frames);
+    readonly HallReverb _liveReverb = new HallReverb(Rate, Frames);
+    readonly HallReverb _playbackReverb = new HallReverb(Rate, Frames);
     readonly ManualResetEvent _ready = new ManualResetEvent(false);
     readonly IntPtr[] _headers = new IntPtr[BufferCount];
     readonly IntPtr[] _data = new IntPtr[BufferCount];
@@ -267,10 +267,18 @@ sealed class Piano : IDisposable
             GetChannel(channel).PitchBend = Math.Pow(2, semitones / 12) - 1;
     }
 
+    public static int ReverbPercent(int value)
+    {
+        const int middle = 64;
+        const int top = 127;
+        return value <= middle ? (value * 100 + middle / 2) / middle :
+            100 + ((value - middle) * 100 + (top - middle) / 2) / (top - middle);
+    }
+
     public void Reverb(int channel, int value)
     {
         lock (_gate)
-            GetChannel(channel).Reverb = .82 * value / 127.0;
+            GetChannel(channel).Reverb = .82 * ReverbPercent(value) / 100;
     }
 
     ChannelSettings GetChannel(int channel)
@@ -454,7 +462,7 @@ sealed class Piano : IDisposable
                     releaseFrame = voice.Held ? Math.Max(0, voice.HeldFrames - voice.Age) : 0;
                 double step = voice.Step * (1 + voice.Settings.PitchBend);
                 double wet = voice.Settings.Reverb;
-                CavernReverb reverb = voice.Channel >= PlaybackChannelStart ? _playbackReverb : _liveReverb;
+                HallReverb reverb = voice.Channel >= PlaybackChannelStart ? _playbackReverb : _liveReverb;
                 double naturalDecay = Math.Exp(-(0.4 + voice.Note * voice.Note * .00018) / Rate);
                 for (int frame = 0; frame < Frames; frame++)
                 {
