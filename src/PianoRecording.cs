@@ -18,7 +18,7 @@ sealed class PianoRecording : IDisposable
     readonly List<RecordedEvent> _pending = new List<RecordedEvent>();
     readonly bool[] _sustain = new bool[Piano.LiveChannelCount];
     readonly int[] _pitch = new int[Piano.LiveChannelCount];
-    readonly int[] _echo = new int[Piano.LiveChannelCount];
+    readonly int[] _reverb = new int[Piano.LiveChannelCount];
     readonly Dictionary<int, RecordedEvent> _liveHeld = new Dictionary<int, RecordedEvent>();
     readonly Dictionary<int, bool[]> _playbackHeld = new Dictionary<int, bool[]>();
     readonly int[] _heldCounts = new int[128];
@@ -94,7 +94,7 @@ sealed class PianoRecording : IDisposable
             Take.Retempo(tempo);
     }
 
-    public void Record(int tempo, bool[] sustain, int[] pitch, int[] echo)
+    public void Record(int tempo, bool[] sustain, int[] pitch, int[] reverb)
     {
         if (State == RecordingState.Recording)
         {
@@ -109,7 +109,7 @@ sealed class PianoRecording : IDisposable
         {
             Stop();
             _normalTake = new RecordingTake(false, tempo);
-            BeginCapture(sustain, pitch, echo);
+            BeginCapture(sustain, pitch, reverb);
             SeedControls(_normalTake.Events, 0, 0);
             _clock.Restart();
             SetState(RecordingState.Recording);
@@ -122,7 +122,7 @@ sealed class PianoRecording : IDisposable
         long now = _clock.Elapsed.Ticks;
         if (alreadyPlaying)
             Advance(now);
-        BeginCapture(sustain, pitch, echo);
+        BeginCapture(sustain, pitch, reverb);
         BeginLayer(alreadyPlaying ? now - _cycleStart : 0);
         if (alreadyPlaying)
             SetState(RecordingState.Recording);
@@ -130,11 +130,11 @@ sealed class PianoRecording : IDisposable
             StartPlayer(RecordingState.Recording);
     }
 
-    void BeginCapture(bool[] sustain, int[] pitch, int[] echo)
+    void BeginCapture(bool[] sustain, int[] pitch, int[] reverb)
     {
         Array.Copy(sustain, _sustain, sustain.Length);
         Array.Copy(pitch, _pitch, pitch.Length);
-        Array.Copy(echo, _echo, echo.Length);
+        Array.Copy(reverb, _reverb, reverb.Length);
         _liveHeld.Clear();
     }
 
@@ -157,8 +157,8 @@ sealed class PianoRecording : IDisposable
                 destination.Add(new RecordedEvent(position, RecordedInput.Sustain, lane, 0, 1));
             if (_pitch[channel] != 0)
                 destination.Add(new RecordedEvent(position, RecordedInput.PitchBend, lane, 0, _pitch[channel]));
-            if (_echo[channel] != 0)
-                destination.Add(new RecordedEvent(position, RecordedInput.Echo, lane, 0, _echo[channel]));
+            if (_reverb[channel] != 0)
+                destination.Add(new RecordedEvent(position, RecordedInput.Reverb, lane, 0, _reverb[channel]));
         }
     }
 
@@ -200,8 +200,8 @@ sealed class PianoRecording : IDisposable
             case RecordedInput.PitchBend:
                 _pitch[channel] = value;
                 break;
-            case RecordedInput.Echo:
-                _echo[channel] = value;
+            case RecordedInput.Reverb:
+                _reverb[channel] = value;
                 break;
             case RecordedInput.Silence:
             case RecordedInput.ReleaseAll:
@@ -363,8 +363,8 @@ sealed class PianoRecording : IDisposable
             case RecordedInput.PitchBend:
                 _piano.PitchBend(channel, input.Value);
                 break;
-            case RecordedInput.Echo:
-                _piano.Echo(channel, input.Value);
+            case RecordedInput.Reverb:
+                _piano.Reverb(channel, input.Value);
                 break;
             default:
                 _piano.Clear(channel, input.Kind == RecordedInput.Silence);

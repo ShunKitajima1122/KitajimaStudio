@@ -16,11 +16,11 @@ Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッ�
 
 ### ピッチとメトロノーム
 
-本体のPitchホイールを動かすと、鳴っている音も含めて上下2半音の範囲で音程が変わります。Modulationホイールを上げるとエコーが強くなり、最下部でエコーへの入力が止まります。「Metronome」ボタン（画面では「Metro」）でメトロノームをオン・オフできます。初期値は120 BPMで、左から2つ目のノブで40〜240 BPMに調整できます。4拍ごとに1拍目を高い音で鳴らします。
+本体のPitchホイールを動かすと、鳴っている音も含めて上下2半音の範囲で音程が変わります。Modulationホイールを上げると、洞窟のように左右へ広がる残響が強くなります。最下部まで戻すと新しい残響が加わらなくなり、残っている響きは自然に消えていきます。「Metronome」ボタン（画面では「Metro」）でメトロノームをオン・オフできます。初期値は120 BPMで、左から2つ目のノブで40〜240 BPMに調整できます。4拍ごとに1拍目を高い音で鳴らします。
 
 ### 録音と再生
 
-本体または画面の「●」で録音を始め、鍵盤を弾き、「■」で録音を終えます。「▶」で先頭から再生し、再生中に「■」を押すと停止します。録音中の「●」でも録音を終えられます。打鍵のタイミング、強さ、サステイン、ピッチベンドを記録し、画面の鍵盤で弾いた音も入ります。「保存」で演奏を `.kst` ファイルに保存し、「開く」で再読込できます。「MIDI書き出し」ではノート、音色、サステイン、ピッチベンド、Modulationの値を `.mid` に書き出します。合成したピアノ音やエコーそのものはMIDIファイルに含まれません。
+本体または画面の「●」で録音を始め、鍵盤を弾き、「■」で録音を終えます。「▶」で先頭から再生し、再生中に「■」を押すと停止します。録音中の「●」でも録音を終えられます。打鍵のタイミング、強さ、サステイン、ピッチベンドを記録し、画面の鍵盤で弾いた音も入ります。「保存」で演奏を `.kst` ファイルに保存し、「開く」で再読込できます。「MIDI書き出し」ではノート、音色、サステイン、ピッチベンド、Modulationの値を `.mid` に書き出します。楽器の音や残響そのものはMIDIファイルに含まれません。
 
 「4小節ループ」を選んで録音すると、4/4の4小節が繰り返されます。次の周回から直前の演奏が再生され、その上に別の音を重ねられます。ループ再生中の「●」で重ね録りを始め、もう一度「●」を押すと再生だけ続きます。「■」で終了し、「新規」で空の録音に切り替えます。ループのテンポは停止中に変更できます。
 
@@ -86,7 +86,7 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\KitajimaStudio.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\PianoRecording.cs src\RecordingTake.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\KitajimaStudio.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\CavernReverb.cs src\PianoRecording.cs src\RecordingTake.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\KitajimaStudio.exe
 ```

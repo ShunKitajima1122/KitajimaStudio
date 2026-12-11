@@ -531,7 +531,7 @@ sealed class FlkeyPanel : Control
             PanelWidth - 2 * KeyboardInset + 8, Height / scale - KeyboardTop - 4), 5, Recess, Edge);
 
         PaintWheel(graphics, 31, "Pitch", _pitch / 16383f, _pitch != Piano.PitchCenter);
-        PaintWheel(graphics, 104, "Mod / Echo", _modulation / (float)MidiMax, _modulation != 0);
+        PaintWheel(graphics, 104, "Mod / Reverb", _modulation / (float)MidiMax, _modulation != 0);
         PaintLabel(graphics, "Scale/Root", _buttonFont, Muted, 184, 77, 48, 16);
         PaintLabel(graphics, "Octave", _buttonFont, Muted, 184, 160, 48, 18);
         PaintLabel(graphics, "Page", _buttonFont, Muted, 278, 125, 102, 20);

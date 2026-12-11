@@ -65,7 +65,7 @@ sealed class PianoWindow : Form
     readonly bool[,] _held = new bool[16, 128];
     readonly bool[] _sustain = new bool[16];
     readonly int[] _pitchBend = new int[16];
-    readonly int[] _echo = new int[Piano.LiveChannelCount];
+    readonly int[] _reverb = new int[Piano.LiveChannelCount];
     int _instrument;
     bool _metronome;
     readonly string _verifyPath;
@@ -326,7 +326,7 @@ sealed class PianoWindow : Form
         switch (button)
         {
             case TransportButton.Record:
-                _recording.Record(_flkeyPanel.Tempo, _sustain, _pitchBend, _echo);
+                _recording.Record(_flkeyPanel.Tempo, _sustain, _pitchBend, _reverb);
                 break;
             case TransportButton.Play:
                 _recording.Play();
@@ -593,8 +593,8 @@ sealed class PianoWindow : Form
         }
         else if (kind == 0xB0 && key == 1)
         {
-            SetEcho(channel, value);
-            SetEcho(Piano.ScreenChannel, value);
+            SetReverb(channel, value);
+            SetReverb(Piano.ScreenChannel, value);
             return;
         }
         else if (kind == 0xB0 && (key == 64 || key == 121))
@@ -605,8 +605,8 @@ sealed class PianoWindow : Form
             if (key == 121)
             {
                 SetPitchBend(channel, 0);
-                SetEcho(channel, 0);
-                SetEcho(Piano.ScreenChannel, 0);
+                SetReverb(channel, 0);
+                SetReverb(Piano.ScreenChannel, 0);
             }
         }
         else if (kind == 0xB0 && (key == 120 || key == 123))
@@ -635,13 +635,13 @@ sealed class PianoWindow : Form
         _recording.Capture(RecordedInput.PitchBend, channel, value: offset);
     }
 
-    void SetEcho(int channel, int value)
+    void SetReverb(int channel, int value)
     {
-        if (_echo[channel] == value)
+        if (_reverb[channel] == value)
             return;
-        _echo[channel] = value;
-        _piano.Echo(channel, value);
-        _recording.Capture(RecordedInput.Echo, channel, value: value);
+        _reverb[channel] = value;
+        _piano.Reverb(channel, value);
+        _recording.Capture(RecordedInput.Reverb, channel, value: value);
     }
 
     void PlayOnScreen(int note)
@@ -711,7 +711,7 @@ sealed class PianoWindow : Form
         Array.Clear(_held, 0, _held.Length);
         Array.Clear(_sustain, 0, _sustain.Length);
         Array.Clear(_pitchBend, 0, _pitchBend.Length);
-        Array.Clear(_echo, 0, _echo.Length);
+        Array.Clear(_reverb, 0, _reverb.Length);
         _mouseNote = _lastNote = -1;
         _keys.Clear();
         UpdateActivity();

@@ -10,7 +10,7 @@ enum RecordedInput : byte
     PitchBend,
     ReleaseAll,
     Silence,
-    Echo
+    Reverb = 5 // KST1 stores the Modulation value with this event number.
 }
 
 struct RecordedEvent
@@ -140,7 +140,7 @@ sealed class RecordingTake
         switch (input.Kind)
         {
             case RecordedInput.Note:
-            case RecordedInput.Echo:
+            case RecordedInput.Reverb:
                 return input.Value >= 0 && input.Value <= 127;
             case RecordedInput.Sustain:
                 return input.Value == 0 || input.Value == 1;
@@ -237,7 +237,7 @@ sealed class RecordingTake
                     sustain = input.Value > 0;
                     WriteMessage(writer, 0xB0 | channel, 64, sustain ? 127 : 0);
                     break;
-                case RecordedInput.Echo:
+                case RecordedInput.Reverb:
                     WriteMessage(writer, 0xB0 | channel, 1, input.Value);
                     break;
                 default:

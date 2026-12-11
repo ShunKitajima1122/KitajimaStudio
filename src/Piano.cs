@@ -176,8 +176,8 @@ sealed class Piano : IDisposable
     public const int PadGameChannel = LiveChannelCount;
     public const int PlaybackChannelStart = PadGameChannel + 1;
     readonly Dictionary<int, ChannelSettings> _channels = new Dictionary<int, ChannelSettings>();
-    readonly DelayLine _liveDelay = new DelayLine();
-    readonly DelayLine _playbackDelay = new DelayLine();
+    readonly CavernReverb _liveReverb = new CavernReverb(Rate, Frames);
+    readonly CavernReverb _playbackReverb = new CavernReverb(Rate, Frames);
     readonly ManualResetEvent _ready = new ManualResetEvent(false);
     readonly IntPtr[] _headers = new IntPtr[BufferCount];
     readonly IntPtr[] _data = new IntPtr[BufferCount];
@@ -185,6 +185,7 @@ sealed class Piano : IDisposable
     readonly uint _headerSize = (uint)Marshal.SizeOf(typeof(WaveHeader));
     readonly short[] _pcm = new short[Frames * 2];
     readonly double[] _mix = new double[Frames];
+    readonly double[] _rightMix = new double[Frames];
     IntPtr _output;
     Thread _worker;
     volatile bool _stop;
@@ -202,39 +203,7 @@ sealed class Piano : IDisposable
     {
         public bool Sustain;
         public double PitchBend;
-        public double Echo;
-    }
-
-    sealed class DelayLine
-    {
-        readonly double[] _history = new double[Rate / 4];
-        readonly double[] _send = new double[Frames];
-        int _position;
-
-        public void Send(int frame, double signal)
-        {
-            _send[frame] += signal;
-        }
-
-        public void MixInto(double[] mix)
-        {
-            for (int frame = 0; frame < Frames; frame++)
-            {
-                double delayed = _history[_position];
-                mix[frame] += delayed;
-                _history[_position] = _send[frame] + delayed * .36;
-                _send[frame] = 0;
-                if (++_position == _history.Length)
-                    _position = 0;
-            }
-        }
-
-        public void Clear()
-        {
-            Array.Clear(_history, 0, _history.Length);
-            Array.Clear(_send, 0, _send.Length);
-            _position = 0;
-        }
+        public double Reverb;
     }
 
     sealed class Voice
@@ -298,10 +267,10 @@ sealed class Piano : IDisposable
             GetChannel(channel).PitchBend = Math.Pow(2, semitones / 12) - 1;
     }
 
-    public void Echo(int channel, int value)
+    public void Reverb(int channel, int value)
     {
         lock (_gate)
-            GetChannel(channel).Echo = .55 * value / 127.0;
+            GetChannel(channel).Reverb = .82 * value / 127.0;
     }
 
     ChannelSettings GetChannel(int channel)
@@ -431,8 +400,8 @@ sealed class Piano : IDisposable
                 foreach (ChannelSettings settings in _channels.Values)
                     settings.Sustain = false;
                 _channels.Clear();
-                _liveDelay.Clear();
-                _playbackDelay.Clear();
+                _liveReverb.Clear();
+                _playbackReverb.Clear();
             }
             else if (immediate)
                 GetChannel(channel).Sustain = false;
@@ -446,7 +415,7 @@ sealed class Piano : IDisposable
             if (immediate)
             {
                 _voices.RemoveAll(voice => voice.Channel >= PlaybackChannelStart);
-                _playbackDelay.Clear();
+                _playbackReverb.Clear();
             }
             else
                 foreach (Voice voice in _voices)
@@ -484,8 +453,8 @@ sealed class Piano : IDisposable
                 if (!voice.Settings.Sustain)
                     releaseFrame = voice.Held ? Math.Max(0, voice.HeldFrames - voice.Age) : 0;
                 double step = voice.Step * (1 + voice.Settings.PitchBend);
-                double echo = voice.Settings.Echo;
-                DelayLine delay = voice.Channel >= PlaybackChannelStart ? _playbackDelay : _liveDelay;
+                double wet = voice.Settings.Reverb;
+                CavernReverb reverb = voice.Channel >= PlaybackChannelStart ? _playbackReverb : _liveReverb;
                 double naturalDecay = Math.Exp(-(0.4 + voice.Note * voice.Note * .00018) / Rate);
                 for (int frame = 0; frame < Frames; frame++)
                 {
@@ -501,8 +470,8 @@ sealed class Piano : IDisposable
                     double attack = Math.Min(1, voice.Age++ / 66.0);
                     double signal = wave * attack * voice.Level * voice.Release;
                     _mix[frame] += signal;
-                    if (echo > 0)
-                        delay.Send(frame, signal * echo);
+                    if (wet > 0)
+                        reverb.Send(frame, signal * wet);
                     voice.Position += step;
                     if (sample.LoopEnd > 0 && voice.Position >= sample.LoopEnd)
                         voice.Position = sample.LoopStart +
@@ -512,19 +481,27 @@ sealed class Piano : IDisposable
                     voice.Level *= naturalDecay;
                 }
             }
-            _liveDelay.MixInto(_mix);
-            _playbackDelay.MixInto(_mix);
+            Array.Copy(_mix, _rightMix, Frames);
+            _liveReverb.MixInto(_mix, _rightMix);
+            _playbackReverb.MixInto(_mix, _rightMix);
         }
         int peak = 0;
         for (int frame = 0; frame < Frames; frame++)
         {
-            double level = _mix[frame] * volume / 32768;
-            short value = (short)(32767 * level / (1 + Math.Abs(level)));
-            _pcm[frame * 2] = _pcm[frame * 2 + 1] = value;
-            peak = Math.Max(peak, Math.Abs((int)value));
+            short left = ToPcm(_mix[frame], volume);
+            short right = ToPcm(_rightMix[frame], volume);
+            _pcm[frame * 2] = left;
+            _pcm[frame * 2 + 1] = right;
+            peak = Math.Max(peak, Math.Max(Math.Abs((int)left), Math.Abs((int)right)));
         }
         if (peak > Peak)
             Peak = peak;
+    }
+
+    static short ToPcm(double sample, double volume)
+    {
+        double level = sample * volume / 32768;
+        return (short)(32767 * level / (1 + Math.Abs(level)));
     }
 
     void Queue(int i)
