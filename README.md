@@ -10,6 +10,8 @@ Novation FLkey 37をUSB接続し、Windowsの既定のスピーカーやヘッ�
 
 和音、打鍵の強さ、サステインペダルに対応しています。ポートが使用中の場合は、FL Studioなどポートを使っているアプリを閉じてから「再接続」を押してください。
 
+メイン画面には、FLkey 37の上面と同じ位置関係でパッド、ノブ、ホイール、各種ボタンが並びます。追加した操作部は表示用で、LCDには接続状態と表示音域が出ます。
+
 ### オクターブの表示
 
 FLkey本体でオクターブを変更すると、次に鍵盤を弾いたときに変更後の音程が届きます。現在の表示範囲を外れる音を弾くと、画面の鍵盤も移動します。本体と画面の音域を正確にそろえるには、画面の「音域を同期」を押して、FLkeyの一番左の白鍵を弾いてください。
@@ -72,7 +74,7 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
 & .\build\KitajimaStudio.exe
 ```

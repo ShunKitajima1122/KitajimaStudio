@@ -44,11 +44,13 @@ sealed class PianoWindow : Form
     static readonly Color Mint = Color.FromArgb(112, 231, 186);
     readonly Piano _piano;
     readonly Keyboard _keys = new Keyboard();
+    readonly FlkeyPanel _flkeyPanel;
     readonly Label _device = new Label();
     readonly Label _activity = new Label();
     readonly Label _range = new Label();
     readonly Button _syncButton;
     bool _waitingForLowestKey;
+    bool _connected;
     readonly Timer _monitor = new Timer { Interval = 1500 };
     readonly bool[,] _held = new bool[16, 128];
     readonly bool[] _sustain = new bool[16];
@@ -67,8 +69,8 @@ sealed class PianoWindow : Form
         _verifyPath = verifyPath;
         Text = EntryPoint.AppName;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(810, 370);
-        MinimumSize = SizeFromClientSize(new Size(620, 330));
+        ClientSize = new Size(1120, 565);
+        MinimumSize = SizeFromClientSize(new Size(920, 490));
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Background;
         ForeColor = Ink;
@@ -80,56 +82,57 @@ sealed class PianoWindow : Form
             Text = EntryPoint.AppName, Location = new Point(23, 19), AutoSize = true,
             Font = new Font("Segoe UI", 22, FontStyle.Bold), ForeColor = Ink
         });
-        _device.SetBounds(28, 82, 550, 29);
+        _device.SetBounds(28, 82, 860, 29);
         _device.ForeColor = Muted;
         _device.AutoEllipsis = true;
         _device.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(_device);
 
-        _range.SetBounds(581, 82, 201, 29);
+        _range.SetBounds(891, 82, 201, 29);
         _range.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _range.TextAlign = ContentAlignment.TopRight;
         _range.ForeColor = Muted;
         Controls.Add(_range);
 
-        Button game = MakeButton("ゲーム", 443, 24, 97);
+        Button game = MakeButton("ゲーム", 753, 24, 97);
         game.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         game.Click += (sender, args) => ShowGames();
         Controls.Add(game);
 
-        _syncButton = MakeButton("音域を同期", 549, 24, 122);
+        _syncButton = MakeButton("音域を同期", 859, 24, 122);
         _syncButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _syncButton.Enabled = false;
         _syncButton.Click += (sender, args) => SetSyncWaiting(!_waitingForLowestKey);
         Controls.Add(_syncButton);
 
-        Button reconnect = MakeButton("再接続", 680, 24, 102);
+        Button reconnect = MakeButton("再接続", 990, 24, 102);
         reconnect.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         reconnect.Click += (sender, args) => Connect(true);
         Controls.Add(reconnect);
 
-        _keys.SetBounds(26, 123, 758, 172);
-        _keys.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         _keys.Play = PlayOnScreen;
-        Controls.Add(_keys);
+        _flkeyPanel = new FlkeyPanel(_keys) { BackColor = Background };
+        _flkeyPanel.SetBounds(26, 116, 1068, 374);
+        _flkeyPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        Controls.Add(_flkeyPanel);
 
-        _activity.SetBounds(28, 322, 460, 27);
+        _activity.SetBounds(28, 517, 770, 27);
         _activity.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         _activity.ForeColor = Muted;
         _activity.AutoEllipsis = true;
         Controls.Add(_activity);
 
         Label volumeLabel = new Label { Text = "音量", ForeColor = Muted };
-        volumeLabel.SetBounds(501, 321, 43, 26);
+        volumeLabel.SetBounds(811, 516, 43, 26);
         volumeLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         Controls.Add(volumeLabel);
         TrackBar volume = new TrackBar { Minimum = 0, Maximum = 200, Value = 65, TickStyle = TickStyle.None, AutoSize = false };
-        volume.SetBounds(542, 321, 127, 26);
+        volume.SetBounds(852, 516, 127, 26);
         volume.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         volume.ValueChanged += (sender, args) => _piano.Volume(volume.Value);
         Controls.Add(volume);
 
-        Button silence = MakeButton("消音", 680, 314, 102);
+        Button silence = MakeButton("消音", 990, 509, 102);
         silence.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         silence.Click += (sender, args) => Clear();
         Controls.Add(silence);
@@ -220,8 +223,11 @@ sealed class PianoWindow : Form
         _device.Text = text;
         _device.ForeColor = connected ? Mint : Muted;
         _syncButton.Enabled = connected;
+        _connected = connected;
         if (!connected && _waitingForLowestKey)
             SetSyncWaiting(false);
+        else
+            UpdateActivity();
     }
 
     void SetSyncWaiting(bool waiting)
@@ -403,7 +409,9 @@ sealed class PianoWindow : Form
         if (Array.Exists(_sustain, down => down))
             text += "   ·   サステイン";
         _activity.Text = _waitingForLowestKey ? "FLkeyの一番左の白鍵を押してください" : text;
-        _range.Text = "表示音域  " + Keyboard.NoteName(_keys.Low) + " – " + Keyboard.NoteName(_keys.High);
+        string range = Keyboard.NoteName(_keys.Low) + " – " + Keyboard.NoteName(_keys.High);
+        _range.Text = "表示音域  " + range;
+        _flkeyPanel.ShowStatus(_connected, range);
     }
 
     void Clear()
