@@ -394,8 +394,24 @@ sealed class FlkeyPanel : Control
         int? previous = _hardwareKnobs[index];
         _hardwareKnobs[index] = value;
         // The first packet establishes the physical position. Shift can reposition the pot without changing the setting.
-        if (previous.HasValue && !_shiftHeld)
-            AdjustKnob(index, (index == 0 ? _volume : _tempo) + value - previous.Value);
+        if (!previous.HasValue || _shiftHeld || value == previous.Value)
+            return;
+        if (index == 0)
+            AdjustKnob(index, _volume + value - previous.Value);
+        else
+            AdjustKnob(index, ScaleTowardEnd(_tempo, previous.Value, value, Piano.MinimumTempo, Piano.MaximumTempo));
+    }
+
+    // The pot has only 128 positions but tempo spans 200 BPM, so a 1:1 step cannot cover the range in one sweep.
+    // Scale each move by the distance left to the pot's end so that reaching the physical end always reaches
+    // the matching limit, without jumping when the pot first moves.
+    static int ScaleTowardEnd(int current, int previous, int value, int minimum, int maximum)
+    {
+        int end = value > previous ? MidiMax : 0;
+        int target = value > previous ? maximum : minimum;
+        if (value == end)
+            return target;
+        return current + (int)Math.Round((target - current) * (value - previous) / (double)(end - previous));
     }
 
     void AdjustKnob(int index, int value)
