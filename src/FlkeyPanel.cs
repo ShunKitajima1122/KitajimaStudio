@@ -28,8 +28,8 @@ sealed class FlkeyPanel : Control
     const int WheelHeight = 132;
     const int WheelInset = 19;
     const int ModulationX = 104;
-    const int MaximumVolume = 200;
     const int VolumeStep = 2;
+    const int MaximumVolume = MidiMax * VolumeStep;
     const int PlayMessage = 0x73BF;
     const int StopMessage = 0x74BF;
     const int RecordMessage = 0x75BF;
@@ -102,7 +102,6 @@ sealed class FlkeyPanel : Control
     PadMode _padMode;
     readonly int[] _pages = new int[PadPages.Titles.Length];
     int _mousePad = -1;
-    readonly int?[] _hardwareKnobs = new int?[2];
     int _draggedKnob = -1;
     bool _draggingModulation;
     int _dragStartY;
@@ -251,7 +250,6 @@ sealed class FlkeyPanel : Control
         _dawConnected = connected;
         _padLayout = FlkeyPads.PadLayout;
         _shiftHeld = false;
-        Array.Clear(_hardwareKnobs, 0, _hardwareKnobs.Length);
         Array.Clear(_padsHeld, 0, _padsHeld.Length);
         Array.Clear(_knobs, 0, _knobs.Length);
         Array.Clear(_buttonsHeld, 0, _buttonsHeld.Length);
@@ -318,7 +316,6 @@ sealed class FlkeyPanel : Control
         else if (message == 0x09BF)
         {
             Array.Clear(_knobs, 0, _knobs.Length);
-            Array.Clear(_hardwareKnobs, 0, _hardwareKnobs.Length);
         }
         else if (kind == 0x90 || kind == 0x80)
         {
@@ -390,29 +387,14 @@ sealed class FlkeyPanel : Control
     void ReceiveKnob(int index, int value)
     {
         _knobs[index] = value;
-        if (index >= _hardwareKnobs.Length)
-            return;
-        int? previous = _hardwareKnobs[index];
-        _hardwareKnobs[index] = value;
-        // The first packet establishes the physical position. Shift can reposition the pot without changing the setting.
-        if (!previous.HasValue || _shiftHeld || value == previous.Value)
-            return;
         if (index == 0)
-            AdjustKnob(index, _volume + (value - previous.Value) * VolumeStep);
-        else
-            AdjustKnob(index, ScaleTowardEnd(_tempo, previous.Value, value, Piano.MinimumTempo, Piano.MaximumTempo));
-    }
-
-    // The pot has only 128 positions but tempo spans 200 BPM, so a 1:1 step cannot cover the range in one sweep.
-    // Scale each move by the distance left to the pot's end so that reaching the physical end always reaches
-    // the matching limit, without jumping when the pot first moves.
-    static int ScaleTowardEnd(int current, int previous, int value, int minimum, int maximum)
-    {
-        int end = value > previous ? MidiMax : 0;
-        int target = value > previous ? maximum : minimum;
-        if (value == end)
-            return target;
-        return current + (int)Math.Round((target - current) * (value - previous) / (double)(end - previous));
+            AdjustKnob(index, value * VolumeStep);
+        else if (index == 1)
+        {
+            int tempoRange = Piano.MaximumTempo - Piano.MinimumTempo;
+            int bpm = Piano.MinimumTempo + (int)Math.Round(value * tempoRange / (double)MidiMax);
+            AdjustKnob(index, bpm);
+        }
     }
 
     void AdjustKnob(int index, int value)
