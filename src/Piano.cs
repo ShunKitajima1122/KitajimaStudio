@@ -144,7 +144,7 @@ sealed class Piano : IDisposable
     const int Rate = 44100;
     const int CountInKickNote = 128;
     public const int PitchCenter = 8192;
-    public const int DefaultVolume = 65;
+    public const int DefaultVolume = 100;
     public const int DefaultTempo = 120;
     public const int MinimumTempo = 40;
     public const int MaximumTempo = 240;

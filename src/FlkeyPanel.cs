@@ -29,6 +29,7 @@ sealed class FlkeyPanel : Control
     const int WheelInset = 19;
     const int ModulationX = 104;
     const int MaximumVolume = 200;
+    const int VolumeStep = 2;
     const int PlayMessage = 0x73BF;
     const int StopMessage = 0x74BF;
     const int RecordMessage = 0x75BF;
@@ -397,7 +398,7 @@ sealed class FlkeyPanel : Control
         if (!previous.HasValue || _shiftHeld || value == previous.Value)
             return;
         if (index == 0)
-            AdjustKnob(index, _volume + value - previous.Value);
+            AdjustKnob(index, _volume + (value - previous.Value) * VolumeStep);
         else
             AdjustKnob(index, ScaleTowardEnd(_tempo, previous.Value, value, Piano.MinimumTempo, Piano.MaximumTempo));
     }
@@ -545,7 +546,8 @@ sealed class FlkeyPanel : Control
         }
 
         int before = _draggedKnob == 0 ? _volume : _tempo;
-        AdjustKnob(_draggedKnob, _dragStartValue + _dragStartY - e.Y);
+        int dragStep = _draggedKnob == 0 ? VolumeStep : 1;
+        AdjustKnob(_draggedKnob, _dragStartValue + (_dragStartY - e.Y) * dragStep);
         int current = _draggedKnob == 0 ? _volume : _tempo;
         if (current == before)
             return;
