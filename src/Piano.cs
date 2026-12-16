@@ -147,7 +147,7 @@ sealed class Piano : IDisposable
     public const int DefaultVolume = 100;
     public const int DefaultTempo = 120;
     public const int MinimumTempo = 40;
-    public const int MaximumTempo = 240;
+    public const int MaximumTempo = 294;
     static readonly double[] MetronomeAccent = CreateMetronomeClick(1600);
     static readonly double[] MetronomeTick = CreateMetronomeClick(1050);
     static readonly PianoSample CountInKick = CreateCountInKick();
@@ -295,10 +295,7 @@ sealed class Piano : IDisposable
 
     public static int EffectPercent(int value)
     {
-        const int middle = 64;
-        const int top = 127;
-        return value <= middle ? (value * 100 + middle / 2) / middle :
-            100 + ((value - middle) * 100 + (top - middle) / 2) / (top - middle);
+        return value * 2;
     }
 
     public void SetEffectAmount(int channel, int value)
