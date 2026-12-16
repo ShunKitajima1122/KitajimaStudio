@@ -89,14 +89,16 @@ FLkey 37 を USB で接続し、メイン画面の「ゲーム」から遊びた
 
 ## ビルド
 
-64ビット版Windowsと、Windowsにインストールされている .NET Framework 4.x のC#コンパイラーを使用します。追加のNuGetパッケージは不要です。リポジトリのルートでPowerShellから実行してください。
+64ビット版Windowsと、Windowsにインストールされている .NET Framework 4.x のC#コンパイラーを使用します。追加のNuGetパッケージは不要です。リポジトリのルートでPowerShellから `build.ps1` を実行すると、 `build\KitajimaStudio.exe` が生成されます。
 
 ```powershell
-New-Item -ItemType Directory -Path build -Force | Out-Null
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\KitajimaStudio.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:build\KitajimaStudio.exe src\Piano.cs src\HallReverb.cs src\PerformanceEffects.cs src\PadPages.cs src\PianoRecording.cs src\RecordingTake.cs src\Window.cs src\FlkeyPanel.cs src\PadGameWindow.cs src\PadGame.cs src\RhythmGame.cs src\RhythmSong.cs src\ClassicalRhythmSongs.cs src\FlkeyPads.cs
-if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました。' }
-& .\build\KitajimaStudio.exe
+.\build.ps1
+```
+
+ビルドしたアプリを起動するには、次を実行します。
+
+```powershell
+.\build\KitajimaStudio.exe
 ```
 
 ## 音源と商標
