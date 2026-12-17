@@ -30,6 +30,10 @@ sealed class FlkeyPanel : Control
     const int ModulationX = 104;
     const int VolumeStep = 2;
     const int MaximumVolume = MidiMax * VolumeStep;
+    const int VolumeKnob = 0;
+    const int TempoKnob = 1;
+    const int TuningKnob = 2;
+    const int AdjustableKnobs = 3;
     const int PlayMessage = 0x73BF;
     const int StopMessage = 0x74BF;
     const int RecordMessage = 0x75BF;
@@ -95,6 +99,7 @@ sealed class FlkeyPanel : Control
     bool _metronome;
     int _volume = Piano.DefaultVolume;
     int _tempo = Piano.DefaultTempo;
+    int _tuning;
     bool _tempoLocked;
     bool _shiftHeld;
     int _instrument;
@@ -167,6 +172,7 @@ sealed class FlkeyPanel : Control
     public event Action<TransportButton> TransportPressed;
     public event Action<int> VolumeChanged;
     public event Action<int> TempoChanged;
+    public event Action<int> TuningChanged;
     public event Action<int> ModulationChanged;
 
     public event Action<int> InstrumentSelected;
@@ -387,36 +393,63 @@ sealed class FlkeyPanel : Control
     void ReceiveKnob(int index, int value)
     {
         _knobs[index] = value;
-        if (index == 0)
+        if (index == VolumeKnob)
             AdjustKnob(index, value * VolumeStep);
-        else if (index == 1)
+        else if (index == TempoKnob)
         {
             int tempoRange = Piano.MaximumTempo - Piano.MinimumTempo;
             int bpm = Piano.MinimumTempo + (int)Math.Round(value * tempoRange / (double)MidiMax);
             AdjustKnob(index, bpm);
         }
+        else if (index == TuningKnob)
+            AdjustKnob(index, Piano.MinimumTuning + value);
+    }
+
+    int KnobValue(int index)
+    {
+        return index == VolumeKnob ? _volume : index == TempoKnob ? _tempo : _tuning;
+    }
+
+    static int KnobMinimum(int index)
+    {
+        return index == VolumeKnob ? 0 : index == TempoKnob ? Piano.MinimumTempo : Piano.MinimumTuning;
+    }
+
+    static int KnobMaximum(int index)
+    {
+        return index == VolumeKnob ? MaximumVolume : index == TempoKnob ? Piano.MaximumTempo : Piano.MaximumTuning;
     }
 
     void AdjustKnob(int index, int value)
     {
-        if (index == 0)
+        if (index == TempoKnob && _tempoLocked)
+            return;
+        int clamped = Math.Max(KnobMinimum(index), Math.Min(KnobMaximum(index), value));
+        if (KnobValue(index) == clamped)
+            return;
+        if (index == VolumeKnob)
         {
-            int percent = Math.Max(0, Math.Min(MaximumVolume, value));
-            if (_volume == percent)
-                return;
-            _volume = percent;
+            _volume = clamped;
             if (VolumeChanged != null)
-                VolumeChanged(percent);
+                VolumeChanged(clamped);
         }
-        else if (!_tempoLocked)
+        else if (index == TempoKnob)
         {
-            int bpm = Math.Max(Piano.MinimumTempo, Math.Min(Piano.MaximumTempo, value));
-            if (_tempo == bpm)
-                return;
-            _tempo = bpm;
+            _tempo = clamped;
             if (TempoChanged != null)
-                TempoChanged(bpm);
+                TempoChanged(clamped);
         }
+        else
+        {
+            _tuning = clamped;
+            if (TuningChanged != null)
+                TuningChanged(clamped);
+        }
+    }
+
+    static string TuningLabel(int hz)
+    {
+        return (hz == 0 ? "±" : hz > 0 ? "+" : "−") + Math.Abs(hz) + " Hz";
     }
 
     float PanelX(Point point)
@@ -471,7 +504,7 @@ sealed class FlkeyPanel : Control
         if (y < 30 || y > 73)
             return -1;
 
-        for (int index = 0; index < 2; index++)
+        for (int index = 0; index < AdjustableKnobs; index++)
             if (Math.Abs(x - (PadStart + PadStep * index + 23)) <= 21)
                 return index;
         return -1;
@@ -501,13 +534,13 @@ sealed class FlkeyPanel : Control
         }
 
         _draggedKnob = KnobAt(e.Location);
-        if (_draggedKnob == 1 && _tempoLocked)
+        if (_draggedKnob == TempoKnob && _tempoLocked)
             _draggedKnob = -1;
         if (_draggedKnob < 0)
             return;
 
         _dragStartY = e.Y;
-        _dragStartValue = _draggedKnob == 0 ? _volume : _tempo;
+        _dragStartValue = KnobValue(_draggedKnob);
         Capture = true;
     }
 
@@ -522,19 +555,19 @@ sealed class FlkeyPanel : Control
         if (_draggedKnob < 0)
         {
             int knob = KnobAt(e.Location);
-            Cursor = IsOverModulation(e.Location) || knob == 0 || (knob == 1 && !_tempoLocked) ? Cursors.SizeNS :
+            Cursor = IsOverModulation(e.Location) || (knob >= 0 && !(knob == TempoKnob && _tempoLocked)) ? Cursors.SizeNS :
                 PadAt(e.Location) >= 0 ? Cursors.Hand : Cursors.Default;
             return;
         }
 
-        int before = _draggedKnob == 0 ? _volume : _tempo;
-        int dragStep = _draggedKnob == 0 ? VolumeStep : 1;
+        int before = KnobValue(_draggedKnob);
+        int dragStep = _draggedKnob == VolumeKnob ? VolumeStep : 1;
         AdjustKnob(_draggedKnob, _dragStartValue + (_dragStartY - e.Y) * dragStep);
-        int current = _draggedKnob == 0 ? _volume : _tempo;
+        int current = KnobValue(_draggedKnob);
         if (current == before)
             return;
-        int minimum = _draggedKnob == 0 ? 0 : Piano.MinimumTempo;
-        int maximum = _draggedKnob == 0 ? MaximumVolume : Piano.MaximumTempo;
+        int minimum = KnobMinimum(_draggedKnob);
+        int maximum = KnobMaximum(_draggedKnob);
         _knobs[_draggedKnob] = (int)Math.Round((current - minimum) * MidiMax / (double)(maximum - minimum));
         Invalidate();
     }
@@ -693,6 +726,7 @@ sealed class FlkeyPanel : Control
         }
         PaintLabel(graphics, "Vol " + _volume + "%", _buttonFont, Ink, PadStart - 1, 62, 48, 14);
         PaintLabel(graphics, Tempo + " BPM", _buttonFont, Ink, PadStart + PadStep - 1, 62, 48, 14);
+        PaintLabel(graphics, TuningLabel(_tuning), _buttonFont, Ink, PadStart + PadStep * TuningKnob - 1, 62, 48, 14);
         string potLabel = _dawConnected && receivedKnobs < _knobs.Length
             ? "Knob positions  ·  " + receivedKnobs + "/" + _knobs.Length
             : "Pot Mode";

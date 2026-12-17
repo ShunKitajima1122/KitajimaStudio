@@ -134,6 +134,7 @@ sealed class PianoWindow : Form
         Controls.Add(_flkeyPanel);
         _flkeyPanel.TransportPressed += HandleTransport;
         _flkeyPanel.VolumeChanged += _piano.Volume;
+        _flkeyPanel.TuningChanged += _piano.SetTuning;
         _flkeyPanel.ModulationChanged += value => ApplyModulation(_keyboardChannel, value);
         _flkeyPanel.TempoChanged += tempo =>
         {

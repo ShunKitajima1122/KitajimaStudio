@@ -148,6 +148,9 @@ sealed class Piano : IDisposable
     public const int DefaultTempo = 120;
     public const int MinimumTempo = 40;
     public const int MaximumTempo = 294;
+    public const int ReferencePitch = 440;
+    public const int MinimumTuning = -64;
+    public const int MaximumTuning = 63;
     static readonly double[] MetronomeAccent = CreateMetronomeClick(1600);
     static readonly double[] MetronomeTick = CreateMetronomeClick(1050);
     static readonly PianoSample CountInKick = CreateCountInKick();
@@ -215,6 +218,7 @@ sealed class Piano : IDisposable
     public volatile string Error;
     public volatile int Peak;
     double _volume = DefaultVolume / 100.0;
+    double _tuning = 1;
     bool _metronome;
     int _tempo = DefaultTempo;
     int _beat;
@@ -284,6 +288,14 @@ sealed class Piano : IDisposable
     {
         lock (_gate)
             _volume = percent / 100.0;
+    }
+
+    // Shifts the A4 reference by the given number of hertz; every pitched note moves by the same ratio.
+    public void SetTuning(int offsetHz)
+    {
+        int clamped = Math.Max(MinimumTuning, Math.Min(MaximumTuning, offsetHz));
+        lock (_gate)
+            _tuning = (ReferencePitch + clamped) / (double)ReferencePitch;
     }
 
     public void PitchBend(int channel, int offset)
@@ -496,7 +508,8 @@ sealed class Piano : IDisposable
                 int releaseFrame = Frames;
                 if (!voice.Drum && !voice.Settings.Sustain)
                     releaseFrame = voice.Held ? Math.Max(0, voice.HeldFrames - voice.Age) : 0;
-                double step = voice.Step * (voice.Drum ? 1 : 1 + voice.Settings.PitchBend);
+                bool pitched = !voice.Drum && sample != CountInKick;
+                double step = voice.Step * (pitched ? (1 + voice.Settings.PitchBend) * _tuning : 1);
                 double wet = voice.Settings.EffectLevel;
                 EffectKind effect = voice.Settings.Effect;
                 PerformanceEffects effects = voice.Channel >= PlaybackChannelStart ? _playbackEffects : _liveEffects;
